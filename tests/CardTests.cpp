@@ -549,3 +549,17 @@ static test::ViewShot shotModuleMicd ("cards_module_micd", [] (StAgProcessor& p)
     v->setSize (StripView::widthFor (96), 96);
     return v;
 }, 200);
+/** The strip with a note in the tuner, as in the design (the test guitar plays chords, which a tuner doesn't read). */
+static test::ViewShot shotTuner ("cards_tuner", test::designState, [] (StAgProcessor& p)
+{
+    struct Holder : juce::Component
+    {
+        explicit Holder (StAgProcessor& q) : view (q), strip (q, view) { addAndMakeVisible (strip); setSize (StAgEditor::designWidth, TopStrip::height); strip.setBounds (getLocalBounds()); }
+        ViewState view;
+        TopStrip strip;
+    };
+    auto h = std::make_unique<Holder> (p);
+    for (int i = 0; i < 30; ++i) h->strip.tick (1.0 / 60.0);
+    for (int i = 0; i < 60; ++i) h->strip.tuner.show ({ 40, 4.0f }, 1.0 / 60.0);
+    return h;
+}, 10);
