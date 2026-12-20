@@ -100,9 +100,9 @@ struct MicCards::Card : public juce::Component, public juce::SettableTooltipClie
         style::paintCard (g, r, radius, warm, theirs);
         if (mine > 0.01f)
         {
-            g.setGradientFill (juce::ColourGradient (purple.withAlpha (0.15f * mine), 0.0f, r.getY(), purple.withAlpha (0.08f * mine), 0.0f, r.getBottom(), false));
+            g.setGradientFill (juce::ColourGradient (purple.withAlpha (0.13f * mine), 0.0f, r.getY(), purple.withAlpha (0.08f * mine), 0.0f, r.getBottom(), false));
             g.fillRoundedRectangle (r.reduced (0.6f), radius - 0.6f);
-            g.setColour (purple.withAlpha (0.78f * mine));
+            g.setColour (purple.withAlpha (0.68f * mine));
             g.drawRoundedRectangle (r.reduced (0.5f), radius - 0.5f, 1.15f);
         }
         if (hover.current > 0.01f)
@@ -113,10 +113,10 @@ struct MicCards::Card : public juce::Component, public juce::SettableTooltipClie
 
         g.setFont (st::fonts::semibold (12.5f));
         g.setColour (t.text);
-        g.drawText (micName (model), juce::Rectangle<float> (r.getX() + 10.3f, r.getY() + 7.6f, 78.0f, 16.0f), juce::Justification::centredLeft, false);
+        g.drawText (micName (model), juce::Rectangle<float> (r.getX() + 10.3f, r.getY() + 8.1f, 78.0f, 16.0f), juce::Justification::centredLeft, false);
         g.setFont (st::fonts::medium (11.2f));
         g.setColour (t.textFaint);
-        g.drawText (micCharacter (model), juce::Rectangle<float> (r.getX() + 10.3f, r.getY() + 22.2f, 60.0f, 15.0f), juce::Justification::centredLeft, false);
+        g.drawText (micCharacter (model), juce::Rectangle<float> (r.getX() + 10.3f, r.getY() + 22.6f, 60.0f, 15.0f), juce::Justification::centredLeft, false);
 
         // where it is used: one tag beside the name, two below each other
         const float both = byStrings * byBody;

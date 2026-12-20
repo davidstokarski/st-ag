@@ -28,6 +28,7 @@ namespace
     }
 
     juce::AffineTransform into (juce::Rectangle<int> area, float scale) { return juce::AffineTransform::translation ((float) -area.getX(), (float) -area.getY()).scaled (scale); }
+    constexpr float edgeGain = 1.1f;            // how much more the body's edge is lit than the rings inside it
     juce::AffineTransform outOf (juce::Rectangle<int> area, float scale) { return juce::AffineTransform::scale (1.0f / scale).translated ((float) area.getX(), (float) area.getY()); }
 }
 
@@ -89,15 +90,13 @@ void GuitarPicture::build()
         {
             juce::Graphics g (mask);
             g.addTransform (into (bodyArea, scale));
-            for (int i = 1; i < numRings; ++i)
+            for (int i = 0; i < numRings; ++i)  // the edge takes the full light, the rings inside less and less
             {
-                g.setColour (juce::Colours::white.withAlpha (1.0f - 0.045f * (float) i));
-                g.strokePath (ring (i), litFine);
+                g.setColour (juce::Colours::white.withAlpha (i == 0 ? 1.0f : (1.0f - 0.045f * (float) i) / edgeGain));
+                g.strokePath (ring (i), i == 0 ? litStrong : litFine);
             }
         }
         rings = mask.convertedToFormat (juce::Image::SingleChannel);
-        edge.clear();
-        litStrong.createStrokedPath (edge, ring (0), {}, 4.0f);
     }
     front = canvas (frontArea, scale, juce::Image::ARGB);
     juce::Graphics g (front);
@@ -127,7 +126,7 @@ void GuitarPicture::paintFront (juce::Graphics& g) const
     g.drawEllipse (circle (r * 1.38f), 0.82f);
 
     // the neck: its board reaches over the body up to the sound hole
-    const float start = viewX (guitar::fretX (20)) - 5.5f, end = (float) width + 4.0f, wide = classical ? 22.0f : 20.6f;
+    const float start = viewX (guitar::fretX (20)) - 5.5f, end = (float) width + 4.0f, wide = classical ? 22.0f : strings == GuitarStrings::twelve ? 23.0f : 20.6f;
     auto half = [&] (float x) { return juce::jmap (x, start, (float) width, wide, wide - 4.1f); };
     juce::Path board;
     constexpr float c = 4.1f;
@@ -185,11 +184,11 @@ void GuitarPicture::paintStrings (juce::Graphics& g) const
     const float from = viewX (guitar::bridgeX), to = (float) width + 2.0f;
     auto line = [&] (int s, float offset, float thickness, juce::Colour colour)
     {
-        // a ball of light at the bridge instead of a cut end
+        // a small round end at the bridge instead of a cut one
         const float y = stringY (s, from) + offset;
         g.setColour (colour);
         g.drawLine ({ { from, y }, { to, stringY (s, to) + offset * 0.75f } }, thickness);
-        g.fillEllipse (juce::Rectangle<float> (thickness + 1.1f, thickness + 1.1f).withCentre ({ from, y }));
+        g.fillEllipse (juce::Rectangle<float> (thickness + 0.6f, thickness + 0.6f).withCentre ({ from, y }));
     };
     for (int s = 0; s < 6; ++s)
     {
@@ -214,25 +213,24 @@ void GuitarPicture::paintStrings (juce::Graphics& g) const
 
 void GuitarPicture::compose (const Lights& lights)
 {
-    shown = lights;
+    // The lights only ever reach the body, so after the first time only that part is put together again.
     const juce::Rectangle<int> all (width, height);
-    if (picture.getBounds() != back.getBounds()) picture = canvas (all, scale, juce::Image::RGB);
+    const bool first = fresh || picture.getBounds() != back.getBounds();
+    if (first) picture = canvas (all, scale, juce::Image::RGB);
+    fresh = false;
+    shown = lights;
     juce::Graphics g (picture);
     g.addTransform (into (all, scale));
+    if (! first) g.reduceClipRegion (bodyArea);
     g.drawImageTransformed (back, outOf (all, scale));
     for (auto& light : lights)
     {
         if (light.strength < 0.004f) continue;
         const juce::Graphics::ScopedSaveState saved (g);
         if (! g.reduceClipRegion (juce::Rectangle<float> (2.0f * light.radius, 2.0f * light.radius).withCentre (light.at).getSmallestIntegerContainer())) continue;
-        auto glow = [&light] (float alpha)
-        {
-            return juce::ColourGradient (light.colour.withAlpha (juce::jmin (1.0f, alpha)), light.at, light.colour.withAlpha (0.0f), light.at.translated (light.radius, 0.0f), true);
-        };
-        g.setGradientFill (glow (light.strength));
+        g.setGradientFill (juce::ColourGradient (light.colour.withAlpha (juce::jmin (1.0f, light.strength * edgeGain)), light.at,
+                                                 light.colour.withAlpha (0.0f), light.at.translated (light.radius, 0.0f), true));
         g.drawImageTransformed (rings, outOf (bodyArea, scale), true);
-        g.setGradientFill (glow (light.strength * 1.6f));
-        g.fillPath (edge);
     }
     g.setOpacity (1.0f);
     g.drawImageTransformed (front, outOf (frontArea, scale));
@@ -242,7 +240,7 @@ void GuitarPicture::paint (juce::Graphics& g, const Lights& lights)
 {
     const float now = juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
     const bool rebuilt = stale || back.isNull() || std::abs (now - scale) > 0.001f;
-    if (rebuilt) { scale = now; build(); }
+    if (rebuilt) { scale = now; build(); fresh = true; }
     if (rebuilt || ! (lights == shown)) compose (lights);
     g.setOpacity (1.0f);
     g.drawImageTransformed (picture, juce::AffineTransform::scale (1.0f / scale));
@@ -255,6 +253,8 @@ void GuitarPicture::paintBehindGlass (juce::Graphics& g) const
     const juce::Graphics::ScopedSaveState saved (g);
     g.reduceClipRegion (frontArea.withLeft (760));
     paintFront (g);
+    g.setColour (style::controlColour().withAlpha (0.5f));           // the glass swallows most of the strings: a little more light
+    for (int s = 0; s < 6; ++s) g.drawLine (760.0f, stringY (s, 760.0f), (float) width, stringY (s, (float) width), 1.9f);
 }
 
 //==============================================================================
@@ -322,7 +322,7 @@ void StringMotion::paint (juce::Graphics& g, juce::Colour colour) const
         const float level = levels[(size_t) s];
         if (level <= 0.0f) continue;
         loudest = juce::jmax (loudest, level);
-        const float swing = 3.0f * level;
+        const float swing = 4.1f * level;
         for (float side : { -1.0f, 1.0f })
         {
             juce::Point<float> before;

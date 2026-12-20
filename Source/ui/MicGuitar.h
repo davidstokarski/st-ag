@@ -23,7 +23,7 @@ public:
         juce::Point<float> at;                  // in the picture
         float radius = 150.0f, strength = 0.0f;
         juce::Colour colour;
-        bool operator== (const Light&) const = default;
+        bool operator== (const Light& o) const { return at == o.at && colour == o.colour && juce::exactlyEqual (radius, o.radius) && juce::exactlyEqual (strength, o.strength); }
     };
     using Lights = std::array<Light, numMics>;
 
@@ -37,10 +37,9 @@ public:
 private:
     GuitarShape shape = GuitarShape::dreadnought;
     GuitarStrings strings = GuitarStrings::steel;
-    bool stale = true;
+    bool stale = true, fresh = true;            // the images must be made anew | the whole picture must be put together
     float scale = 0.0f;
     juce::Image back, rings, front, picture;    // background and dim rings | the rings as a mask | hole, neck, bridge, strings | all together
-    juce::Path edge;                            // the outermost ring as a filled shape
     Lights shown;
 
     static constexpr int numRings = 12;

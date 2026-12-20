@@ -20,7 +20,7 @@ void BlendSlider::paint (juce::Graphics& g)
     g.drawText ("Pickup", words, juce::Justification::centredLeft, false);
     g.drawText ("Mics", words, juce::Justification::centredRight, false);
     g.setColour (t.text);
-    if (! isTyping()) g.drawText (valueText(), words, juce::Justification::centred, false);
+    if (! isTyping()) g.drawText (valueText().replace ("%", " %"), words, juce::Justification::centred, false);
 
     const float y = line.getCentreY(), x = line.getX() + line.getWidth() * normValue;
     const auto track = juce::Rectangle<float> (line.getX(), y - 1.0f, line.getWidth(), 2.0f);
@@ -81,7 +81,7 @@ struct MicPanel::Page : public juce::Component
     void resized() override
     {
         on.setBounds (kLeft + kWidth - TogglePill::pillWidth + 1, 51, TogglePill::pillWidth, 16);
-        for (int i = 0; i < 4; ++i) all()[(size_t) i]->setBounds (kLeft + (i % 2) * 101, i < 2 ? 153 : 202, 95, FillSlider::height);
+        for (int i = 0; i < 4; ++i) all()[(size_t) i]->setBounds (kLeft + (i % 2) * 101, i < 2 ? 149 : 198, 95, FillSlider::height + 4);
     }
 
     static float hzAt (int i) { return 22.0f * std::pow (900.0f, (float) i / (float) (points - 1)); }
@@ -96,8 +96,12 @@ struct MicPanel::Page : public juce::Component
             float most = 0.0f;
             for (int i = 0; i < points; ++i) { goal[(size_t) i] = VirtualMics::placedDb (params, hzAt (i)); most = juce::jmax (most, std::abs (goal[(size_t) i])); }
             if (! (most > 1.0e-4f && most < 1.0e4f)) for (int i = 0; i < points; ++i) goal[(size_t) i] = VirtualMics::modelDb (params.model, hzAt (i));
+            // the picture grows for a mic that stands very close instead of cutting off its lows
+            range.setTarget (juce::jmax (9.0f, *std::max_element (goal.begin(), goal.end()) * 1.12f));
+            if (snap) range.snap (range.target);
             settled = false;
         }
+        if (range.tick (dt, 12.0f)) changed = true;
         if (! settled)
         {
             settled = true;
@@ -128,10 +132,10 @@ struct MicPanel::Page : public juce::Component
         const float w = st::fonts::stringWidth (title, name);
         g.setFont (title);
         g.setColour (t.text.withMultipliedAlpha (alpha));
-        g.drawText (name, juce::Rectangle<float> ((float) kLeft + 0.4f, 46.8f, w + 4.0f, 20.0f), juce::Justification::centredLeft, false);
+        g.drawText (name, juce::Rectangle<float> ((float) kLeft + 0.4f, 47.3f, w + 4.0f, 20.0f), juce::Justification::centredLeft, false);
         g.setFont (st::fonts::medium (11.65f));
         g.setColour (t.textFaint.withMultipliedAlpha (alpha));
-        g.drawText (micCharacter (params.model), juce::Rectangle<float> ((float) kLeft + w + 9.6f, 47.8f, 80.0f, 20.0f), juce::Justification::centredLeft, false);
+        g.drawText (micCharacter (params.model), juce::Rectangle<float> ((float) kLeft + w + 9.6f, 48.2f, 80.0f, 20.0f), juce::Justification::centredLeft, false);
 
         const juce::Rectangle<float> well ((float) kLeft, 73.0f, (float) kWidth, 66.0f);
         style::paintWell (g, well);
@@ -142,7 +146,7 @@ struct MicPanel::Page : public juce::Component
             const float at = juce::jlimit (0.0f, (float) points - 1.001f, std::log (hz / 22.0f) / std::log (900.0f) * (float) (points - 1));
             const auto i = (size_t) at;
             return curve[i] + (curve[i + 1] - curve[i]) * (at - (float) i);
-        }, 9.0f);
+        }, range.current);
     }
 
     StAgProcessor& proc;
@@ -153,7 +157,7 @@ struct MicPanel::Page : public juce::Component
     static constexpr int points = 128;
     std::array<float, (size_t) points> curve {}, goal {};
     bool settled = true;
-    st::Animated lit, shown;
+    st::Animated lit, shown, range;
 };
 
 //==============================================================================
@@ -219,6 +223,9 @@ void MicPanel::tick (double dt)
 void MicPanel::paint (juce::Graphics& g)
 {
     const auto& t = st::Theme::get();
+    // the glass catches a little light from above
+    g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.036f), 0.0f, 0.0f, juce::Colours::white.withAlpha (0.008f), 0.0f, 250.0f, false));
+    g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 16.0f);
     for (float y : { 254.6f, 313.6f })
         st::paint::fadedLine (g, { (float) kLeft, y }, { (float) (kLeft + kWidth), y }, juce::Colours::white.withAlpha (0.1f), 0.8f, 0.08f);
     g.setFont (st::fonts::semibold (12.0f));

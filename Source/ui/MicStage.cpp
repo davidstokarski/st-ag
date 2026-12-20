@@ -39,7 +39,13 @@ void MicStage::setObstacle (int index, juce::Rectangle<float> r)
 bool MicStage::readSettings()
 {
     bool changed = false;
-    auto take = [&changed] (auto& mine, auto now) { if (! (mine == now)) { mine = now; changed = true; } };
+    auto take = [&changed] (auto& mine, auto now)
+    {
+        if constexpr (std::is_floating_point_v<decltype (now)>) { if (juce::exactlyEqual (mine, now)) return; }
+        else if (mine == now) return;
+        mine = now;
+        changed = true;
+    };
     const auto newShape = (GuitarShape) choice (proc, ids::shape);
     const auto newStrings = (GuitarStrings) choice (proc, ids::strings);
     if (newShape != shape || newStrings != strings)
@@ -55,14 +61,12 @@ bool MicStage::readSettings()
     for (int m = 0; m < numMics; ++m)
     {
         auto& mic = mics[(size_t) m];
-        const float before = mic.distance;
         take (mic.x, raw (proc, ids::mic (m, "x")));
         take (mic.y, raw (proc, ids::mic (m, "y")));
         take (mic.distance, raw (proc, ids::mic (m, "dist")));
         take (mic.angle, raw (proc, ids::mic (m, "angle")));
         take (mic.on, isOn (proc, ids::mic (m, "on")));
         take (mic.model, (MicModel) choice (proc, ids::mic (m, "model")));
-        juce::ignoreUnused (before);
     }
     return changed;
 }
@@ -152,7 +156,7 @@ void MicStage::placeLabels()
             for (float reach : { 36.0f, 47.0f, 58.0f })
                 for (float f : { -0.95f, -0.5f, 0.0f, 0.5f, 0.95f })
                     if (r.contains (mic.place + along (mic.direction + f * mic.span, reach))) cost += 0.5f * (0.4f + 0.6f * open);
-            if (r.getBottom() > 165.0f && r.getY() < 219.0f) cost += 0.8f;                       // better not across the strings
+            if (r.getBottom() > 165.0f && r.getY() < 219.0f) cost += 2.6f;                       // better not across the strings
             if (side == mic.side && ! fresh) cost -= 1.6f;                                       // and better where it is
             options[m].push_back ({ offset, side, cost });
         };
@@ -160,10 +164,11 @@ void MicStage::placeLabels()
         {
             const float sign = side == 0 ? 1.0f : -1.0f;
             const float rise = -v.y * (4.8f + 19.0f * juce::jmax (0.0f, sign * v.x)) * open;     // away from the rings
-            for (float nudge : { 0.0f, -13.0f, 13.0f, -26.0f, 26.0f, -44.0f, 44.0f }) add ({ sign * (labelGap + w), rise + nudge }, side, 2.0f * (float) side + std::abs (nudge) * 0.06f);
+            for (float nudge : { 0.0f, -13.0f, 13.0f, -26.0f, 26.0f, -44.0f, 44.0f, -64.0f, 64.0f }) add ({ sign * (labelGap + w), rise + nudge }, side, 2.0f * (float) side + std::abs (nudge) * 0.06f);
         }
         for (int side = 2; side < 4; ++side)                                                     // below, above
-            for (float slide : { 0.0f, 0.5f, -0.5f, 0.9f, -0.9f }) add ({ slide * w, (side == 2 ? 1.0f : -1.0f) * (haloRadius + 4.0f + h) }, side, 3.0f + std::abs (slide));
+            for (float more : { 0.0f, 22.0f, 44.0f })
+                for (float slide : { 0.0f, 0.5f, -0.5f, 0.9f, -0.9f }) add ({ slide * w, (side == 2 ? 1.0f : -1.0f) * (haloRadius + 4.0f + h + more) }, side, 3.0f + std::abs (slide) + more * 0.08f);
     }
     float least = 1.0e9f;
     std::array<const Option*, numMics> best { &options[0].front(), &options[1].front() };
@@ -193,14 +198,14 @@ GuitarPicture::Light MicStage::lightOf (const Mic& mic) const
     // is purple and strong, the other one warm and quiet.
     const auto g = GuitarPicture::toGuitar (mic.at);
     const float neck = smoothstep ((g.x - 0.5f) / 0.45f), beyond = smoothstep ((g.x - 0.85f) / 0.25f);
-    const juce::Point<float> at (g.x - 0.065f * beyond, g.y * (1.0f - 0.7f * beyond));
+    const juce::Point<float> at (g.x - 0.085f * beyond, g.y * (1.0f - 0.7f * beyond));
     const float on = mic.chosen.current, wide = juce::jmap (neck, 0.446f, 0.342f), slim = juce::jmap (neck, 0.342f, 0.446f);
-    const float reach = juce::jmax (juce::jmap (on, slim, wide), (g.x - 1.0f) + 0.27f);          // far up the neck it still reaches the body
+    const float reach = juce::jmax (juce::jmap (on, slim, wide), (g.x - 1.0f) + 0.28f);          // far up the neck it still reaches the body
     GuitarPicture::Light l;
     l.at = GuitarPicture::toView (at);
     l.radius = reach * GuitarPicture::unit;
     l.colour = style::controlColour().interpolatedWith (style::liveColour().interpolatedWith (juce::Colours::white, 0.1f), on);
-    l.strength = juce::jmap (on, 0.55f, 0.95f) * juce::jmap (mic.lit.current, 0.35f, 1.0f);
+    l.strength = juce::jmap (on, 0.64f, 0.95f) * juce::jmap (mic.lit.current, 0.35f, 1.0f);
     return l;
 }
 
@@ -275,7 +280,7 @@ void MicStage::paint (juce::Graphics& g)
 
 void MicStage::paintRings (juce::Graphics& g, const Mic& mic, juce::Colour colour, float alpha) const
 {
-    const float strength = 0.42f + 0.62f * mic.ring;
+    const float strength = 0.5f + 0.58f * mic.ring;
     for (int i = 1; i <= 4; ++i)
     {
         const float r = 22.0f + 9.6f * (float) i * (0.94f + 0.1f * mic.ring);
@@ -300,8 +305,6 @@ void MicStage::paintMicHandle (juce::Graphics& g, const Mic& mic, int index) con
     const float on = mic.chosen.current, alpha = juce::jmap (mic.lit.current, 0.42f, 1.0f), hover = mic.hover.current;
     const auto warm = style::controlColour(), purple = style::liveColour();
     const auto colour = warm.interpolatedWith (purple, on);
-    paintRings (g, mic, colour, alpha);
-
     auto disc = [&mic] (float r) { return juce::Rectangle<float> (2.0f * r, 2.0f * r).withCentre (mic.at); };
     // a soft shadow below
     {
@@ -311,13 +314,14 @@ void MicStage::paintMicHandle (juce::Graphics& g, const Mic& mic, int index) con
         g.setGradientFill (shadow);
         g.fillEllipse (juce::Rectangle<float> (64.0f, 64.0f).withCentre (c));
     }
+    paintRings (g, mic, colour, alpha);
     if (on > 0.01f)
     {
         const float a = (0.24f + 0.08f * hover) * on * alpha;
-        juce::ColourGradient halo (purple.withAlpha (a), mic.at, purple.withAlpha (0.0f), mic.at.translated (haloRadius + 1.0f, 0.0f), true);
+        juce::ColourGradient halo (purple.withAlpha (a), mic.at, purple.withAlpha (0.0f), mic.at.translated (haloRadius + 0.5f, 0.0f), true);
         halo.addColour (0.93, purple.withAlpha (a * 0.86f));
         g.setGradientFill (halo);
-        g.fillEllipse (disc (haloRadius + 1.0f));
+        g.fillEllipse (disc (haloRadius + 0.5f));
     }
     g.setColour (t.bg0);                                   // nothing shines through, also when it is dim
     g.fillEllipse (disc (radius));
@@ -336,9 +340,9 @@ void MicStage::paintLabel (juce::Graphics& g, const Mic& mic, int index, float a
     const auto& t = st::Theme::get();
     const auto plate = mic.labelAt (mic.at, mic.labelNow);
     // a dark veil with a soft edge keeps the words clear of the rings behind them
-    for (float grow : { 2.5f, 1.2f, 0.0f, -1.5f })
+    for (float grow : { 1.8f, 0.0f })
     {
-        g.setColour (t.bg0.interpolatedWith (t.bg1, 0.4f).withAlpha (0.29f * alpha));
+        g.setColour (t.bg0.interpolatedWith (t.bg1, 0.4f).withAlpha (0.48f * alpha));
         g.fillRoundedRectangle (plate.expanded (grow), 9.0f + grow);
     }
     if (entry.isOpen() && index == chosen) alpha *= 1.0f;
@@ -349,7 +353,7 @@ void MicStage::paintLabel (juce::Graphics& g, const Mic& mic, int index, float a
     if (entry.isOpen() && index == chosen) return;
     g.setFont (placeFont());
     g.setColour (t.textDim.interpolatedWith (style::liveColour().interpolatedWith (juce::Colours::white, 0.3f), mic.chosen.current).withMultipliedAlpha (alpha));
-    g.drawText (mic.where, text.withTop (plate.getY() + 15.3f).withHeight (15.0f).withWidth (text.getWidth() + 4.0f), juce::Justification::centredLeft, false);
+    g.drawText (mic.where, text.withTop (plate.getY() + 15.9f).withHeight (15.0f).withWidth (text.getWidth() + 4.0f), juce::Justification::centredLeft, false);
 }
 
 //==============================================================================
