@@ -9,6 +9,7 @@ using fx::peakOf;
 
 namespace
 {
+    constexpr juce::int64 kDriftSeed = 0x4443;
     constexpr float kReverbLevel = 0.75f;       // as loud as the guitar it comes from at 100 %
     inline double sine (double turns) noexcept { return std::sin (kTwoPi * turns); }
     inline void advance (double& turns, double step) noexcept { turns += step; turns -= std::floor (turns); }
@@ -34,6 +35,8 @@ void Chorus::reset() noexcept
     line.clear();
     low.reset();
     high.reset();
+    turn = 0.0;
+    phase.store (0.0f, std::memory_order_relaxed);
 }
 
 void Chorus::process (float* const* x, int n, const ChorusParams& p) noexcept
@@ -117,6 +120,10 @@ void Delay::reset() noexcept
     high.reset();
     ducker.reset();
     wear = {};
+    // the head's movement starts where a new one's does
+    slow = flutter = 0.0;
+    drift = driftGoal = driftWait = 0.0f;
+    random.setSeed (kDriftSeed);
 }
 
 void Delay::process (float* const* x, int n, const DelayParams& p) noexcept

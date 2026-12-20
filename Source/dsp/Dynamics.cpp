@@ -135,7 +135,11 @@ void Compress::prepare (double sampleRate)
 void Compress::reset() noexcept
 {
     engaged.setCurrentAndTarget (0.0f);
-    for (auto* s : { &output, &blend, &isMulti }) s->setCurrentAndTarget (s->getTarget());
+    output.setCurrentAndTarget (1.0f);
+    blend.setCurrentAndTarget (1.0f);
+    isMulti.setCurrentAndTarget (0.0f);
+    fresh = true;
+    amount = 0.0f;
     idle = true;
     singleRuns = multiRuns = false;
     for (auto& g : bandGains) g = 0.0f;
@@ -162,6 +166,8 @@ void Compress::process (float* const* x, int n, const CompressParams& p) noexcep
     const bool working = p.on && p.amount > 0.0005f, multi = p.type == CompType::multi;
     const float in = peakOf (x, n);
     output.setTarget (p.on ? dbToGain (p.outputDb) : 1.0f);
+    if (fresh) output.setCurrentAndTarget (output.getTarget());      // the first sound is already at its level
+    fresh = false;
 
     if (! working && engaged.getCurrent() <= 0.0f)
     {

@@ -47,7 +47,7 @@ private:
     float drift = 0.0f, driftGoal = 0.0f, driftWait = 0.0f;
     float feedback = 0.0f, width = 0.0f, bounce = 0.0f, mod = 0.0f, typeFade = 1.0f;
     DelayType type = DelayType::analog;
-    juce::Random random { 0x4443 };
+    juce::Random random;
 };
 
 class Reverb

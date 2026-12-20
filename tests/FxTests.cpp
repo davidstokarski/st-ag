@@ -1200,6 +1200,107 @@ test::Suite sRates ("fx: the same at every sample rate", []
     { ChorusParams c; c.on = true; c.mix = 1.0f; compare ("chorus", [] { return std::make_unique<Chorus>(); }, c, 0.7); }
 });
 
+/** How far apart two renders are: the largest difference against the largest sample, in dB. */
+float apartDb (const Buf& a, const Buf& b)
+{
+    return gainToDb (difference (a, b, 0, juce::jmin (a.getNumSamples(), b.getNumSamples())) / juce::jmax (1.0e-9f, a.getMagnitude (0, a.getNumSamples())), -200.0f);
+}
+
+/** Played at other rates and prepared back (or reset), it must render what a fresh one renders. */
+template <class Fx, class P> void likeFresh (const juce::String& name, P p)
+{
+    const auto in = strummed (fs, 1.5);
+    const auto render = [&] (Fx& fx) { return through (in, [&] (float** x, int n, int) { fx.process (x, n, p); }); };
+    Fx fresh;
+    fresh.prepare (fs);
+    const auto expected = render (fresh);
+    Fx used;
+    for (double rate : { 44100.0, 192000.0, 48000.0 })
+    {
+        used.prepare (rate);
+        auto other = p;
+        other.on = ! p.on;                                   // and switched, so that it has something to ring out
+        const auto played = strummed (rate, 0.6);
+        through (played, [&] (float** x, int n, int s) { used.process (x, n, s < (int) (0.3 * rate) ? p : other); });
+    }
+    used.prepare (fs);
+    const float prepared = apartDb (expected, render (used));
+    check (prepared < -120.0f, name + ": prepared again, " + num (prepared, 1) + " dB from a fresh one");
+    used.reset();
+    const float reset = apartDb (expected, render (used));
+    check (reset < -120.0f, name + ": reset, " + num (reset, 1) + " dB from a fresh one");
+}
+
+test::Suite sFresh ("fx: prepared again, like a fresh one", []
+{
+    { DeNoiseParams p; p.amount = 0.8f; p.thresholdDb = -40.0f; likeFresh<DeNoise> ("denoise", p); }
+    for (int t = 0; t < 3; ++t)
+    {
+        CompressParams c;
+        c.type = (CompType) t;
+        c.amount = 0.6f;
+        c.outputDb = 2.0f;
+        c.mix = 0.8f;
+        likeFresh<Compress> (compNames[t], c);
+        SaturateParams s;
+        s.type = (SatType) t;
+        s.drive = 0.6f;
+        s.mix = 0.8f;
+        s.outputDb = -2.0f;
+        likeFresh<Saturate> (satNames[t], s);
+        DelayParams d;
+        d.on = true;
+        d.type = (DelayType) t;
+        d.mix = 0.4f;
+        d.duck = 0.5f;
+        d.seconds = 0.2f;
+        likeFresh<Delay> (echoNames[t], d);
+        ReverbParams r;
+        r.on = true;
+        r.type = (ReverbType) t;
+        r.mix = 0.4f;
+        r.duck = 0.3f;
+        likeFresh<Reverb> (roomNames[t], r);
+    }
+    for (int t = 0; t < 2; ++t) { WidenParams w; w.type = (WidenType) t; w.width = 0.8f; likeFresh<Widen> (wideNames[t], w); }
+    { ChorusParams c; c.on = true; c.mix = 0.4f; likeFresh<Chorus> ("chorus", c); }
+    {
+        // What it has learned of the noise belongs to the session, like a setting: it stays. With the same, it is a fresh one.
+        DeNoiseParams p;
+        p.amount = 0.8f;
+        p.thresholdDb = -40.0f;
+        auto in = chord (fs, 2.0, 1.0, 100.0);
+        add (in, disturbance (0, 2.0, -62.0f));
+        const auto render = [&] (DeNoise& d) { return through (in, [&] (float** x, int n, int) { d.process (x, n, p); }); };
+        DeNoise used;
+        for (double rate : { 48000.0, 192000.0, 44100.0 })
+        {
+            used.prepare (rate);
+            auto noisy = chord (rate, 1.0, 0.5, 100.0);
+            add (noisy, noise (rate, 1.0, -58.0f));
+            through (noisy, [&] (float** x, int n, int) { used.process (x, n, p); });
+        }
+        const auto learned = used.getProfile();
+        used.prepare (fs);
+        check (learned.isNotEmpty() && used.getProfile() == learned, "denoise: the learned noise stays: " + used.getProfile());
+        used.setProfile (learned);                          // as text, the way a session hands it over
+        DeNoise fresh;
+        fresh.prepare (fs);
+        fresh.setProfile (learned);
+        const auto expected = render (fresh);
+        const float prepared = apartDb (expected, render (used));
+        check (prepared < -120.0f, "denoise with a learned noise: prepared again, " + num (prepared, 1) + " dB from a fresh one with it");
+        used.reset();
+        used.setProfile (learned);
+        const float reset = apartDb (expected, render (used));
+        check (reset < -120.0f, "denoise with a learned noise: reset, " + num (reset, 1) + " dB from a fresh one with it");
+    }
+    // the limiter takes its switch and ceiling apart
+    struct Limits { bool on = true; float ceiling = -9.0f; };
+    struct Limited : Limiter { void process (float* const* x, int n, const Limits& l) noexcept { Limiter::process (x, n, l.on, l.ceiling); } };
+    likeFresh<Limited> ("limiter", Limits());
+});
+
 test::Suite sStress ("fx: stress", []
 {
     juce::Random r (5);
