@@ -19,7 +19,7 @@ namespace
         const float r = std::sqrt (cm * cm + sourceCm * sourceCm) * 0.01f;
         const float kr = juce::MathConstants<float>::twoPi * juce::jmax (25.0f, hz) / 343.0f * r;
         const float db = 10.0f * std::log10 (1.0f + sq (gradient / kr));
-        return 13.0f * (1.0f - std::exp (-db / 13.0f));                          // and the bass it can give is not endless
+        return 20.0f * (1.0f - std::exp (-db / 20.0f));                          // and the bass it can give is not endless
     }
 }
 
@@ -43,14 +43,14 @@ namespace
     {
         switch (m)
         {
-            case MicModel::small84:    return lowCut (f, 33.0f, 3) + hump (f, 75.0f, 0.7f, 0.5f) + hump (f, 9800.0f, 0.62f, 2.6f) + highCut (f, 24000.0f, 3);
-            case MicModel::small451:   return lowCut (f, 34.0f, 3) + hump (f, 75.0f, 0.7f, 0.5f) + step (f, 10500.0f, 0.75f, 7.0f);
-            case MicModel::small81:    return lowCut (f, 30.0f, 3) + hump (f, 70.0f, 0.7f, 0.4f) - hump (f, 24000.0f, 0.62f, 2.6f);
-            case MicModel::large87:    return lowCut (f, 36.0f, 3) + hump (f, 170.0f, 1.15f, 2.4f) - hump (f, 3100.0f, 0.6f, 1.7f) + hump (f, 9300.0f, 0.5f, 4.0f) - step (f, 19000.0f, 0.5f, 1.5f);
-            case MicModel::large414:   return lowCut (f, 26.0f, 3) + hump (f, 60.0f, 0.7f, 0.5f) + hump (f, 5000.0f, 0.55f, 2.9f) + hump (f, 12800.0f, 0.42f, 5.3f);
-            case MicModel::tube67:     return lowCut (f, 36.0f, 3) + hump (f, 155.0f, 1.0f, 3.4f) + hump (f, 6600.0f, 0.62f, 2.2f) + highCut (f, 15500.0f, 2);
-            case MicModel::ribbon121:  return lowCut (f, 33.0f, 3) + hump (f, 112.0f, 1.0f, 4.2f) + hump (f, 4300.0f, 0.5f, 2.0f) + highCut (f, 10800.0f, 1) - step (f, 12500.0f, 0.5f, 3.0f);
-            case MicModel::dynamic57:  return lowCut (f, 92.0f, 2) + hump (f, 200.0f, 0.8f, 0.8f) + hump (f, 5600.0f, 0.58f, 7.0f) + highCut (f, 12300.0f, 3);
+            case MicModel::small84:    return lowCut (f, 38.0f, 2) + hump (f, 75.0f, 0.7f, 0.5f) + hump (f, 9800.0f, 0.62f, 2.6f) + highCut (f, 24000.0f, 3);
+            case MicModel::small451:   return lowCut (f, 39.0f, 2) + hump (f, 75.0f, 0.7f, 0.5f) + step (f, 10500.0f, 0.75f, 7.0f);
+            case MicModel::small81:    return lowCut (f, 34.0f, 2) + hump (f, 70.0f, 0.7f, 0.4f) - hump (f, 24000.0f, 0.62f, 2.6f);
+            case MicModel::large87:    return lowCut (f, 42.0f, 2) + hump (f, 170.0f, 1.15f, 2.4f) - hump (f, 3100.0f, 0.6f, 1.7f) + hump (f, 9300.0f, 0.5f, 4.0f) - step (f, 19000.0f, 0.5f, 1.5f);
+            case MicModel::large414:   return lowCut (f, 29.0f, 2) + hump (f, 60.0f, 0.7f, 0.5f) + hump (f, 5000.0f, 0.55f, 2.9f) + hump (f, 12800.0f, 0.42f, 5.3f);
+            case MicModel::tube67:     return lowCut (f, 42.0f, 2) + hump (f, 155.0f, 1.0f, 3.4f) + hump (f, 6600.0f, 0.62f, 2.2f) + highCut (f, 15500.0f, 2);
+            case MicModel::ribbon121:  return lowCut (f, 40.0f, 2) + hump (f, 112.0f, 1.0f, 4.2f) + hump (f, 4300.0f, 0.5f, 2.0f) + highCut (f, 10800.0f, 1) - step (f, 12500.0f, 0.5f, 3.0f);
+            case MicModel::dynamic57:  return lowCut (f, 88.0f, 2) + hump (f, 200.0f, 0.8f, 0.8f) + hump (f, 5600.0f, 0.58f, 7.0f) + highCut (f, 12300.0f, 3);
             case MicModel::count: default: return 0.0f;
         }
     }
@@ -113,7 +113,7 @@ float PlacedTone::raw (float hz) const noexcept
 {
     float v = micDb (model, hz);
     v += proximityDb (gradient, proximity, hz) - proximityDb (gradient, proximityFar, hz);
-    v += lowCut (hz, 48.0f, 2) - lowCut (1000.0f, 48.0f, 2);                      // a guitar gives nothing down there, rumble stays small
+    v += lowCut (hz, 42.0f, 1);                                                    // a guitar gives nothing down there, rumble stays small
 
     // What each place hears of the guitar
     const auto& w = weight;
@@ -186,8 +186,8 @@ BodyTuning bodyTuning (GuitarShape shape, GuitarStrings strings) noexcept
 
 float loudnessWeight (float hz) noexcept
 {
-    // strummed steel strings through a pickup: level up to about 500 Hz, then falling
-    const float guitar = lowCut (hz, 85.0f, 2) - 10.0f * std::log10 (1.0f + std::pow (hz / 900.0f, 1.9f));
+    // strummed steel strings through a pickup, per octave: level up to the honk around 2 kHz, then falling
+    const float guitar = lowCut (hz, 85.0f, 2) + hump (hz, 2500.0f, 1.2f, 6.0f) + highCut (hz, 10000.0f, 1);
     // the ear (K curve): less below 60 Hz, 4 dB more above 2 kHz
     const float ear = lowCut (hz, 40.0f, 2) + step (hz, 1700.0f, 0.7f, 4.0f);
     return std::pow (10.0f, 0.1f * (guitar + ear)) / juce::jmax (20.0f, hz);      // per octave -> per Hz

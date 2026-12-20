@@ -133,13 +133,15 @@ void Body::process (float* const* x, int n, const BodyParams& p) noexcept
     const float boom = p.on && p.amount > 0.0f ? juce::jlimit (0.0f, 1.0f, p.boom) * juce::jmin (1.0f, p.amount * 8.0f) : 0.0f;
     bool cutting = false;
     for (auto& r : rings) cutting = cutting || r.db < 0.0f;
+    const bool tone = ! target.isFlat() || ! now.isFlat();
+    if (tone || boom > 0.0f || cutting) makeFinite (x, n);
     if (boom > 0.0f || cutting)
     {
         listen (x, n, boom);
         runBoom (x, n);
     }
 
-    if (! target.isFlat() || ! now.isFlat()) { toneRuns = true; runTone (x, n); }
+    if (tone) { toneRuns = true; runTone (x, n); }
     else if (toneRuns) { toneRuns = false; for (auto& f : filters) f.reset(); }
 }
 
