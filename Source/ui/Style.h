@@ -21,6 +21,10 @@ void paintTray (juce::Graphics&, juce::Rectangle<float> area);
 /** Card of smoked glass with a fine edge. `lit` (0..1) outlines it in `tint` (the open module, a switched on effect). */
 void paintCard (juce::Graphics&, juce::Rectangle<float> box, float radius, juce::Colour tint, float lit);
 
+/** The same card while its size changes: put together from the edges and the middle of one picture, so that no new one has to be
+    drawn (and kept) for every size on the way. */
+void paintMovingCard (juce::Graphics&, juce::Rectangle<float> box, float radius, juce::Colour tint, float lit);
+
 /** Recessed well for pictures, sliders and slots inside a card. */
 void paintWell (juce::Graphics&, juce::Rectangle<float> box, float radius = 9.6f);
 

@@ -65,6 +65,12 @@ struct Ballistics
 /** Writes a short text with a dim unit behind it: "-3.2 dB". */
 void drawValue (juce::Graphics&, const juce::String& value, const juce::String& unit, juce::Rectangle<float>, float height, juce::Justification, juce::Colour);
 
+/** A value as it is written on screen: with a real minus sign ("−0.5 dB"). What is typed keeps its plain hyphen. */
+inline juce::String withMinus (const juce::String& text)
+{
+    return text.startsWithChar ('-') && text.length() > 1 ? juce::String::charToString (0x2212) + text.substring (1) : text;
+}
+
 inline float smoothstep (float x) { x = juce::jlimit (0.0f, 1.0f, x); return x * x * (3.0f - 2.0f * x); }
 
 } // namespace stag

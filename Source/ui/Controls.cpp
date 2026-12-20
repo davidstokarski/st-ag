@@ -142,21 +142,22 @@ namespace
     struct ValueText
     {
         juce::String number, unit;
-        explicit ValueText (const juce::String& text) : number (text)
+        explicit ValueText (const juce::String& text) : number (withMinus (text))
         {
             static const juce::StringArray units { "%", "dB", "Hz", "kHz", "ms", "s", "st", "ct", "oct" };
             const int split = text.length() - text.trimEnd().length() + text.indexOfAnyOf ("%dHkmsco");
             if (split <= 0 || ! units.contains (text.substring (split).trim()) || ! text.substring (0, split).containsOnly ("+-0123456789. ")) return;
-            number = text.substring (0, split).trimEnd();
+            number = withMinus (text.substring (0, split).trimEnd());
             unit = text.substring (split).trim();
         }
     };
 
     /** Writes a value with its unit in grey and returns the space it took. */
-    juce::Range<float> paintValue (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> r, juce::Justification just, juce::Colour colour, float height = 12.5f)
+    juce::Range<float> paintValue (juce::Graphics& g, const juce::String& plain, juce::Rectangle<float> r, juce::Justification just, juce::Colour colour, float height = 12.5f)
     {
         const auto& t = st::Theme::get();
-        const ValueText v (text);
+        const ValueText v (plain);
+        const auto text = withMinus (plain);
         const auto big = st::fonts::semibold (height), small = st::fonts::medium (height);
         const float gap = height * 0.23f;
         const float w = st::fonts::stringWidth (big, v.number), u = v.unit.isEmpty() ? 0.0f : st::fonts::stringWidth (small, v.unit) + gap;
@@ -328,7 +329,7 @@ void TogglePill::paint (juce::Graphics& g)
     const auto& t = st::Theme::get();
     const bool lit = on(), over = isMouseOver() && isEnabled();
     auto r = getLocalBounds().toFloat();
-    const auto size = juce::Rectangle<float> ((float) pillWidth, (float) pillHeight);
+    const auto size = pillSize;
     const auto pill = label.isEmpty() ? size.withCentre (r.getCentre()) : size.withCentre ({ left ? r.getRight() - size.getWidth() * 0.5f - 1.0f : r.getX() + size.getWidth() * 0.5f + 1.0f, r.getCentreY() });
     paintPill (g, pill, lit, over, colour);
     if (label.isEmpty()) return;

@@ -55,7 +55,7 @@ namespace
             const auto caption = getLocalBounds().toFloat().withTop (dial.getBottom());
             g.setFont (st::fonts::semibold (12.0f));
             g.setColour (isEnabled() ? t.text : t.textFaint);
-            g.drawText (param.getCurrentValueAsText(), caption, juce::Justification::centred, false);
+            g.drawText (withMinus (param.getCurrentValueAsText()), caption, juce::Justification::centred, false);
         }
 
         juce::Colour ink;

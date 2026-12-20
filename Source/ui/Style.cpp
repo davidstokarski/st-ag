@@ -110,6 +110,28 @@ void paintCard (juce::Graphics& g, juce::Rectangle<float> box, float radius, juc
     g.drawRoundedRectangle (box.reduced (0.4f), radius - 0.4f, 0.85f);
 }
 
+void paintMovingCard (juce::Graphics& g, juce::Rectangle<float> box, float radius, juce::Colour tint, float lit)
+{
+    constexpr float w = 100.0f, h = 180.0f;
+    const int end = kCardMargin + juce::roundToInt (std::ceil (radius)) + 4;
+    if (box.getWidth() < 2.0f * (float) (end - kCardMargin) || box.getHeight() < 2.0f * (float) (end - kCardMargin)) { paintCard (g, box, radius, tint, lit); return; }
+    const float scale = juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    const auto glass = cardGlass (w, h, radius, scale);
+    const auto all = box.expanded ((float) kCardMargin).toNearestInt();
+    const int px = juce::roundToInt ((float) end * scale), pw = glass.getWidth(), ph = glass.getHeight();
+    const int dx[] = { all.getX(), all.getX() + end, all.getRight() - end, all.getRight() }, sx[] = { 0, px, pw - px, pw };
+    const int dy[] = { all.getY(), all.getY() + end, all.getBottom() - end, all.getBottom() }, sy[] = { 0, px, ph - px, ph };
+    g.setOpacity (1.0f);
+    for (int y = 0; y < 3; ++y)
+        for (int x = 0; x < 3; ++x)
+            g.drawImage (glass, dx[x], dy[y], dx[x + 1] - dx[x], dy[y + 1] - dy[y], sx[x], sy[y], sx[x + 1] - sx[x], sy[y + 1] - sy[y]);
+    g.setColour (juce::Colours::white.withAlpha (0.112f));
+    g.drawRoundedRectangle (box.reduced (0.4f), radius - 0.4f, 0.85f);
+    if (lit <= 0.01f) return;
+    g.setColour (tint.withAlpha (0.55f * lit));
+    g.drawRoundedRectangle (box.reduced (0.4f), radius - 0.4f, 0.85f);
+}
+
 void paintWell (juce::Graphics& g, juce::Rectangle<float> box, float radius)
 {
     g.setColour (juce::Colour (0xff0a090c).withAlpha (0.5f));

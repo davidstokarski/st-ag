@@ -125,6 +125,8 @@ public:
     TogglePill (StAgProcessor&, const juce::String& id, const juce::String& label = {}, const juce::String& tooltip = {});
     void setLabelLeft (bool b) { left = b; repaint(); }
     void setColour (juce::Colour c) { colour = c; repaint(); }
+    /** A smaller slide, for the corner of a card. */
+    void setPillSize (float w, float h) { pillSize = { w, h }; repaint(); }
     bool on() const noexcept { return normValue >= 0.5f; }
     void paint (juce::Graphics&) override;
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
@@ -137,6 +139,7 @@ public:
 private:
     juce::String label;
     juce::Colour colour = style::controlColour();
+    juce::Rectangle<float> pillSize { (float) pillWidth, (float) pillHeight };
     bool left = false;
 };
 
