@@ -69,7 +69,7 @@ void Squeak::process (float* const* x, int n, const SqueakParams& p) noexcept
 
     // how eagerly: Sense, a little more for fingers (every squeak is bare there), a little less on nylon (softer squeaks)
     const float sense = juce::jlimit (0.0f, 1.0f, p.sense + (p.guitar.style == GuitarStyle::fingers ? 0.1f : p.guitar.style == GuitarStyle::strum ? -0.05f : 0.0f));
-    const float margin = 11.0f - 8.0f * sense + (p.guitar.strings == GuitarStrings::nylon ? 1.0f : 0.0f);
+    const float margin = 11.0f - 6.5f * sense + (p.guitar.strings == GuitarStrings::nylon ? 1.0f : 0.0f);
     const float depth = amount * std::sqrt (amount);                               // half way takes out about half as many dB
     const float fall = 70.0f * stepSeconds, rise = 12.0f * stepSeconds;           // dB per step: strings fade, squeaks grow
 

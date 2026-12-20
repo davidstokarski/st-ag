@@ -234,6 +234,66 @@ static test::Suite micLatency ("mics: no latency and off is off", []
     }
 });
 
+static test::Suite micStereo ("mics: stereo input and the level of each mic", []
+{
+    const double fs = 48000.0;
+    // a stereo pickup: the mics hear its middle, the pickup part keeps its sides
+    auto stereo = guitarSound (fs, 1.0);
+    const auto other = guitarSound (fs, 1.0, 5);
+    for (int i = 0; i < stereo.getNumSamples(); ++i) stereo.setSample (1, i, 0.6f * stereo.getSample (1, i) + 0.5f * other.getSample (0, i));
+    auto middle = stereo;
+    for (int i = 0; i < middle.getNumSamples(); ++i)
+    {
+        const float m = 0.5f * (stereo.getSample (0, i) + stereo.getSample (1, i));
+        middle.setSample (0, i, m);
+        middle.setSample (1, i, m);
+    }
+    for (float blend : { 1.0f, 0.4f })
+    {
+        auto p = factoryMics();
+        p.blend = blend;
+        auto a = stereo, b = middle;
+        useMics (a, fs, p);
+        useMics (b, fs, p);
+        // what is left is the pickup's sides, scaled by the pickup's share and nothing else
+        double most = 0.0, sides = 0.0, gain = 0.0, weight = 0.0;
+        for (int c = 0; c < 2; ++c)
+            for (int i = 4800; i < a.getNumSamples(); ++i)
+            {
+                const double side = stereo.getSample (c, i) - middle.getSample (c, i), d = a.getSample (c, i) - b.getSample (c, i);
+                gain += d * side;
+                weight += side * side;
+                sides = juce::jmax (sides, std::abs (side));
+            }
+        gain /= juce::jmax (1.0e-20, weight);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 4800; i < a.getNumSamples(); ++i)
+                most = juce::jmax (most, std::abs ((a.getSample (c, i) - b.getSample (c, i)) - gain * (stereo.getSample (c, i) - middle.getSample (c, i))));
+        std::cout << "  blend " << blend << ": the sides come through at " << juce::String (gain, 3) << ", anything else " << juce::String (juce::Decibels::gainToDecibels ((float) (most / sides) + 1.0e-9f), 1) << " dB" << std::endl;
+        test::check (most < 1.0e-4 * sides, "the mics hear more than the middle at blend " + juce::String (blend));
+        test::check (blend > 0.9f ? std::abs (gain) < 1.0e-4 : gain > 0.2, "the pickup's sides at blend " + juce::String (blend) + ": " + juce::String (gain, 3));
+    }
+
+    // each mic's level for the rings: the louder mic shows more, a mic that is off shows nothing
+    auto p = factoryMics();
+    p.blend = 1.0f;
+    p.mics[1].levelDb = -12.0f;
+    VirtualMics v;
+    v.prepare (fs, p);
+    auto b = stereo;
+    float rings[2] {};
+    chunks (b, [&] (float* const* x, int n, int) { v.process (x, n, p); for (int m = 0; m < 2; ++m) rings[m] = juce::jmax (rings[m], v.peaks[(size_t) m].read()); });
+    p.mics[1].on = false;
+    { auto fade = stereo; chunks (fade, [&] (float* const* x, int n, int) { v.process (x, n, p); }); }      // let it fade
+    for (auto& r : v.peaks) r.read();
+    auto c = stereo;
+    float off = 0.0f;
+    chunks (c, [&] (float* const* x, int n, int) { v.process (x, n, p); off = juce::jmax (off, v.peaks[1].read()); });
+    std::cout << "  rings: " << juce::String (juce::Decibels::gainToDecibels (rings[0]), 1) << " and " << juce::String (juce::Decibels::gainToDecibels (rings[1]), 1) << " dB, a mic that is off " << juce::String (off, 6) << std::endl;
+    test::check (rings[0] > 0.01f && rings[1] > 0.0f && rings[0] > 2.0f * rings[1], "the rings don't follow the levels");
+    test::check (off < 1.0e-6f, "a mic that is off still shows " + juce::String (off));
+});
+
 static test::Suite micBlend ("mics: loudness and phase over the blend", []
 {
     const double fs = 48000.0;
@@ -913,19 +973,20 @@ static test::Suite squeakTest ("mics: squeak", []
         for (int c = 0; c < 2; ++c) for (int i = 0; i < played.getNumSamples(); ++i) withSqueaks.addSample (c, i, squeaks[(size_t) i]);
         if (fs < 50000.0) std::cout << "  peaks: playing " << juce::String (juce::Decibels::gainToDecibels (played.getMagnitude (0, 0, played.getNumSamples())), 1) << " dB, squeaks " << juce::String (juce::Decibels::gainToDecibels (both (squeaks).getMagnitude (0, 0, played.getNumSamples())), 1) << " dB" << std::endl;
 
-        auto run = [fs] (Buffer b, float amount, float sense = 0.5f, bool listen = false)
+        auto run = [fs] (Buffer b, float amount, float sense = 0.5f, bool listen = false, GuitarInfo guitar = {})
         {
             SqueakParams p;
             p.amount = amount;
             p.sense = sense;
             p.listen = listen;
+            p.guitar = guitar;
             Squeak s;
             s.prepare (fs);
             chunks (b, [&] (float* const* x, int n, int) { s.process (x, n, p); });
             return b;
         };
         // plucks alone: within half a dB, also right after each attack
-        const auto same = run (plucks, 1.0f, 0.7f);
+        const auto same = run (plucks, 1.0f, 1.0f);
         double worst = 0.0, where = 0.0;
         for (int from = 0; from + 2048 < plucks.getNumSamples(); from += 1024)
         {
@@ -938,24 +999,37 @@ static test::Suite squeakTest ("mics: squeak", []
         std::cout << "  " << juce::roundToInt (fs) << " Hz: plucks, strums, harmonics change by " << juce::String (worst, 2) << " dB at worst (" << juce::String (where, 2) << " s)";
         test::check (std::abs (worst) < 0.5, "Squeak changes plucks by " + juce::String (worst, 2) + " dB at " + juce::String (where, 2) + " s");
 
-        // the squeaks: what comes out minus what the plucks alone give
-        for (float amount : { 1.0f, 0.5f })
+        // the squeaks: what comes out minus what the plucks alone give, in the range during each squeak
+        auto taken = [&] (float amount, float sense, GuitarInfo guitar)
         {
-            const auto out = run (withSqueaks, amount);
-            const auto alone = run (played, amount);
-            // in the range, during each squeak: how much more there is than the playing alone gives (before and after)
+            const auto out = run (withSqueaks, amount, sense, false, guitar);
+            const auto alone = run (played, amount, sense, false, guitar);
             double before = 0.0, after = 0.0;
             for (double t : times)
             {
                 const int from = (int) (t * fs), length = (int) (0.18 * fs);
                 auto energy = [&] (const Buffer& b) { return Spectrum (b, 0, fs, from, length).power (1500.0, 9500.0); };
-                const double e0 = energy (withSqueaks) - energy (played), e1 = juce::jmax (0.0, energy (out) - energy (alone));
-                before += e0;
-                after += e1;
+                before += energy (withSqueaks) - energy (played);
+                after += juce::jmax (0.0, energy (out) - energy (alone));
             }
-            const double d = 10.0 * std::log10 (after / before + 1.0e-6);
+            return 10.0 * std::log10 (after / before + 1.0e-6);
+        };
+        for (float amount : { 1.0f, 0.5f })
+        {
+            const double d = taken (amount, 0.5f, {});
             std::cout << ", squeaks at " << juce::roundToInt (amount * 100) << " %: " << juce::String (d, 1) << " dB";
             test::check (amount > 0.9f ? d < -10.0 : (d < -4.0 && d > -11.0), "squeaks at amount " + juce::String (amount) + " come down by " + juce::String (d, 1) + " dB");
+        }
+        if (fs < 50000.0)
+        {
+            // Sense: how eagerly; nylon (softer squeaks) a little less, fingers (every squeak bare) a little more
+            const double shy = taken (1.0f, 0.1f, {}), eager = taken (1.0f, 0.9f, {}), plain = taken (1.0f, 0.5f, {});
+            const double nylon = taken (1.0f, 0.5f, { GuitarShape::classical, GuitarStrings::nylon, GuitarStyle::strum, true });
+            const double fingers = taken (1.0f, 0.5f, { GuitarShape::dreadnought, GuitarStrings::steel, GuitarStyle::fingers, true });
+            std::cout << "\n    sense 10 % " << juce::String (shy, 1) << " dB, 90 % " << juce::String (eager, 1) << " dB; nylon " << juce::String (nylon, 1)
+                      << " dB, fingers " << juce::String (fingers, 1) << " dB (steel, strummed: " << juce::String (plain, 1) << " dB)";
+            test::check (eager < shy - 1.0, "Sense makes no difference");
+            test::check (nylon >= plain - 0.05 && nylon < plain + 4.0 && fingers <= plain + 0.05 && fingers > plain - 4.0, "nylon and fingers differ by more than a little");
         }
         std::cout << std::endl;
     }
