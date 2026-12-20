@@ -140,7 +140,7 @@ private:
     bool onRing (juce::Point<float>) const;
     void setRange (float plain);
     void typeRange();
-    static float angleOf (float db) noexcept;
+    static float angleOf (float db, float bend = 0.77f) noexcept;
 };
 
 /** The slope of a cut, in seven steps, in place of the gain. */

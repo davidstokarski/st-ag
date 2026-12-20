@@ -54,9 +54,9 @@ EqDisplay::~EqDisplay()
 
 void EqDisplay::resized()
 {
-    const int n = (int) std::ceil ((float) getWidth() / step) + 1;
+    const int n = (int) std::ceil ((float) getWidth() / sampleStep) + 1;
     hz.resize ((size_t) juce::jmax (2, n));
-    for (size_t i = 0; i < hz.size(); ++i) hz[i] = juce::jlimit (20.0f, 20000.0f, hzForX (step * (float) i));
+    for (size_t i = 0; i < hz.size(); ++i) hz[i] = juce::jlimit (20.0f, 20000.0f, hzForX (sampleStep * (float) i));
     for (auto& band : bands) band.known = false;
     profileKnown = false;
     for (auto* s : { &applied, &appliedTarget, &match, &heard, &main, &still, &far, &flat, &effectDb }) s->assign (hz.size(), 0.0f);
@@ -82,7 +82,7 @@ void EqDisplay::refresh()
 float EqDisplay::sampleAt (const Samples& s, float x) const noexcept
 {
     if (s.size() < 2) return 0.0f;
-    const float at = juce::jlimit (0.0f, (float) s.size() - 1.001f, x / step);
+    const float at = juce::jlimit (0.0f, (float) s.size() - 1.001f, x / sampleStep);
     const size_t k = (size_t) at;
     const float f = at - (float) k, p0 = s[k > 0 ? k - 1 : 0], p1 = s[k], p2 = s[k + 1], p3 = s[juce::jmin (k + 2, s.size() - 1)];
     return p1 + 0.5f * f * (p2 - p0 + f * (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3 + f * (3.0f * (p1 - p2) + p3 - p0)));
@@ -99,8 +99,10 @@ juce::Point<float> EqDisplay::handle (int i) const noexcept
     const bool movable = i == selected && band.params.isDynamic() && band.presence.target > 0.5f;
     const auto place = band.params.place;
     const auto& line = movable ? still : sums[place == Placement::stereo ? (size_t) mainSum : (size_t) place];
-    const float db = juce::jmin (40.0f, juce::jmax (-40.0f, sampleAt (line, x)));
-    return { juce::jlimit (4.0f, (float) getWidth() - 4.0f, x), juce::jlimit (30.0f, lineBottom() - 6.0f, yForDb (db)) };
+    float db = sampleAt (line, x);
+    if (band.params.shape == Shape::notch && band.live.size() == hz.size()) db -= band.presence.current * sampleAt (band.live, x);      // over its gap, not down in it
+    // always in reach: never behind the open card
+    return { juce::jlimit (4.0f, (float) getWidth() - 4.0f, x), juce::jlimit (30.0f, handleBottom(), yForDb (juce::jlimit (-40.0f, 40.0f, db))) };
 }
 
 int EqDisplay::bandAt (juce::Point<float> p) const
@@ -357,7 +359,7 @@ void EqDisplay::setHeld (int band, const char* suffix, float plain)
 
 void EqDisplay::beginBandDrag (int band, juce::Point<float> at, bool newStep)
 {
-    if (newStep) { const EqStep step (proc, "Move band " + juce::String (band + 1)); }
+    if (newStep) { const EqStep undoStep (proc, "Move band " + juce::String (band + 1)); }
     start = proc.readBand (band);
     const bool gains = st::dsp::eq::hasGain (start.shape);
     hold (band, { "freq", gains ? "gain" : "q" });
@@ -428,8 +430,8 @@ void EqDisplay::mouseDown (const juce::MouseEvent& e)
         m.addSeparator();
         m.addItem (juce::PopupMenu::Item ("Delete All Bands").setEnabled (eqbands::count (proc) > 0).setAction ([&p = proc]
         {
-            const EqStep step (p, "Delete all bands");
-            for (int b : eqbands::inOrder (p)) for (auto& s : ids::bandSuffixes) if (auto& prm = p.param (ids::band (b, s)); true) prm.setValueNotifyingHost (prm.getDefaultValue());
+            const EqStep undoStep (p, "Delete all bands");
+            for (int index : eqbands::inOrder (p)) for (auto& s : ids::bandSuffixes) if (auto& prm = p.param (ids::band (index, s)); true) prm.setValueNotifyingHost (prm.getDefaultValue());
         }));
         st::showMenu (m, nullptr, {}, true);
         return;
@@ -442,7 +444,7 @@ void EqDisplay::mouseDown (const juce::MouseEvent& e)
             // back to nothing: no gain, or the flat corner of a cut
             const auto p = proc.readBand (h);
             eqbands::show (view, h);
-            const EqStep step (proc, st::dsp::eq::hasGain (p.shape) ? "Reset gain" : "Reset Q");
+            const EqStep undoStep (proc, st::dsp::eq::hasGain (p.shape) ? "Reset gain" : "Reset Q");
             if (st::dsp::eq::hasGain (p.shape)) eqbands::set (proc, h, "gain", 0.0f);
             else eqbands::set (proc, h, "q", p.shape == Shape::bell ? 1.0f : 0.7071f);
             return;
@@ -459,11 +461,11 @@ void EqDisplay::mouseDown (const juce::MouseEvent& e)
         const int band = selected;
         if (e.mods.isCommandDown() || e.mods.isAltDown())
         {
-            const EqStep step (proc, "Clear dynamics");
+            const EqStep undoStep (proc, "Clear dynamics");
             eqbands::set (proc, band, "dyn_range", 0.0f);
             return;
         }
-        { const EqStep step (proc, "Dynamic range"); }
+        { const EqStep undoStep (proc, "Dynamic range"); }
         start = proc.readBand (band);
         hold (band, { "dyn_range" });
         drag = Drag::range;
@@ -541,7 +543,7 @@ void EqDisplay::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhee
     {
         // one scroll is one step, closed shortly after its last movement
         endWheel();
-        const EqStep step (proc, "Band " + juce::String (band + 1) + " wheel");
+        const EqStep undoStep (proc, "Band " + juce::String (band + 1) + " wheel");
         if (gains) hold (band, { "q", "gain", "dyn_range" }); else hold (band, { "q", "slope" });
         wheelBand = band;
     }
@@ -616,7 +618,7 @@ void EqDisplay::commitEntry (bool apply, bool next)
         const float v = field == 0 ? st::params::parseHz (text) : field == 2 ? text.retainCharacters (".0123456789").getFloatValue() : st::params::parseDb (text.replaceCharacter ((juce::juce_wchar) 0x2212, '-'));
         if (field == 1 || field == 3 || v > 0.0f)
         {
-            const EqStep step (proc, names[field]);
+            const EqStep undoStep (proc, names[field]);
             eqbands::set (proc, band, suffixes[field], v);
         }
     }
@@ -705,12 +707,12 @@ void EqDisplay::paintHandles (juce::Graphics& g)
     auto draw = [&] (int i)
     {
         const auto& p = settings.eq.bands[(size_t) i];
-        const auto c = handle (i);
+        const auto at = handle (i);
         const bool chosen = i == selected, hot = i == hover || i == dragged;
         const float alpha = strength * (p.on && settings.eq.manualOn ? 1.0f : 0.5f);
         const float pick = chosen ? lit : 0.0f;
         const float size = r + (hot ? 0.8f : 0.0f) + 1.7f * pick;
-        auto circle = [c] (float radius) { return juce::Rectangle<float> (2.0f * radius, 2.0f * radius).withCentre (c); };
+        auto circle = [at] (float radius) { return juce::Rectangle<float> (2.0f * radius, 2.0f * radius).withCentre (at); };
         if (pick > 0.01f)
         {
             g.setColour (line.withAlpha (0.27f * pick * alpha));
@@ -729,7 +731,7 @@ void EqDisplay::paintHandles (juce::Graphics& g)
         {
             g.setFont (st::fonts::semibold (9.6f));
             g.setColour (line.withAlpha (0.85f * alpha));
-            g.drawText (placementNames[(int) p.place].substring (0, 1), circle (6.0f).translated (0.0f, c.y > 40.0f ? -15.5f : 15.5f), juce::Justification::centred, false);
+            g.drawText (placementNames[(int) p.place].substring (0, 1), circle (6.0f).translated (0.0f, at.y > 40.0f ? -15.5f : 15.5f), juce::Justification::centred, false);
         }
     };
     for (int i = 0; i < limits::numBands; ++i) if (settings.eq.bands[(size_t) i].used && i != selected) draw (i);

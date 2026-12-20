@@ -201,7 +201,7 @@ void paintPlacement (juce::Graphics& g, Placement place, juce::Point<float> c, j
     g.setColour (colour);
     if (place == Placement::stereo)
     {
-        for (float dx : { -1.95f, 1.95f }) g.drawEllipse (juce::Rectangle<float> (6.9f, 6.9f).withCentre (c.translated (dx, 0.0f)), 1.05f);
+        for (float dx : { -1.65f, 1.65f }) g.drawEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre (c.translated (dx, 0.0f)), 1.1f);
         return;
     }
     static const char* letters[] = { "", "L", "R", "M", "S" };

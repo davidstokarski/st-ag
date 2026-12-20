@@ -174,19 +174,21 @@ void EqDisplay::renderSpectrum (float strength, float beforeStrength)
                 if (const float x = raster.xAt (k); x >= i.x1) y[(size_t) k] = juce::jmin (floor + 4.0f, juce::jmap (x, i.x1, i.x2, i.y1, i.y2));
     };
     read (after, a);
-    raster.body (a, bottomLine, grey, 0.36f * strength, 0.0f, 0.025f * strength, floor - 4.0f, across);
+    raster.body (a, bottomLine, grey, 0.36f * strength, 0.0f, 0.0f, floor + 2.0f, across);
+    // the lines sink into the floor instead of running along it
+    auto sink = [&] (const Columns& y) { c.resize (n); for (size_t i = 0; i < n; ++i) c[i] = across[i] * clamp01 ((floor - 1.0f - y[i]) / 10.0f); };
+    sink (a);
     for (int k = 1; k <= 7; ++k)
     {
         const float lean = 0.114f * (float) k;
         b.resize (n);
         for (size_t i = 0; i < n; ++i) b[i] = a[i] + (floor + 3.0f - a[i]) * lean;
-        raster.line (b, 0.75f, grey, (0.165f - 0.018f * (float) k) * strength, across);
+        raster.line (b, 0.75f, grey, (0.165f - 0.018f * (float) k) * strength, c);
     }
     read (before, b);
-    raster.line (b, 0.8f, grey, 0.3f * beforeStrength, across);
-    // the line itself sinks into the floor instead of running along it
-    c.resize (n);
-    for (size_t i = 0; i < n; ++i) c[i] = across[i] * clamp01 ((floor + 1.0f - a[i]) / 10.0f);
+    sink (b);
+    raster.line (b, 0.8f, grey, 0.3f * beforeStrength, c);
+    sink (a);
     raster.line (a, 1.35f, grey, 0.86f * strength, c);
 }
 
@@ -261,12 +263,12 @@ void EqDisplay::renderListening()
     }
     a.resize (n);
     c.resize (n);
-    const float floor = (float) freeHeight + 1.0f;
+    const float floor = (float) freeHeight + 1.0f, slope = at[(size_t) profilebands::count - 1] - at[(size_t) profilebands::count - 2];
     for (size_t i = 0; i < n; ++i)
     {
         const float f = hzForX (raster.xAt ((int) i)), below = juce::jmax (0.0f, std::log2 (50.0f / f)), above = juce::jmax (0.0f, std::log2 (f / 16000.0f));
-        a[i] = juce::jlimit (30.0f, lineBottom(), floor - (value (f) + listenOffset + 84.0f - 26.0f * below * below - 14.0f * above) * perDb);
-        c[i] = clamp01 (1.0f - 0.9f * juce::jmax (0.0f, below - 0.35f) / 0.9f);
+        a[i] = juce::jlimit (30.0f, lineBottom(), floor - (value (f) + listenOffset + 84.0f - 26.0f * below * below + (3.0f * slope - 9.0f * above) * above) * perDb);
+        c[i] = clamp01 (1.0f - juce::jmax (0.0f, below - 0.35f)) * clamp01 ((lineBottom() - 1.0f - a[i]) / 14.0f);
     }
     const auto ink = lighter (style::liveColour(), 0.18f);
     raster.glow (a, 5.0f, 6.0f, style::liveColour(), 0.3f * in, c);

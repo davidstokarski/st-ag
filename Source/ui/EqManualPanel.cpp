@@ -21,10 +21,10 @@ EqManualPanel::Band::Band (StAgProcessor& p, int b)
       frequency (p, ids::band (b, "freq"), "Frequency", "Frequency of the band. Drag, double-click types it", st::Theme::get().text),
       q (p, ids::band (b, "q"), "Q", "Q: higher is narrower. Drag, double-click types it", style::liveColour().interpolatedWith (juce::Colours::white, 0.22f)),
       scale (p, b), gain (p, b), slope (p, b), threshold (p, b), automatic (p, b),
-      attack (p, ids::band (b, "dyn_attack"), "Attack", "Attack: how fast the dynamics of the band set in (ms)", 16.9f),
-      release (p, ids::band (b, "dyn_release"), "Release", "Release: how fast the band comes back (ms)", 16.9f),
-      density (p, ids::band (b, "dyn_density"), "Density", "Density of the spectral dynamics: low = broad, high = only the frequencies that stick out", 16.9f),
-      depth (p, ids::band (b, "depth"), "Depth", "Depth: places what the band boosts further back, softer and wider, or further to the front at 0 %", 25.2f),
+      attack (p, ids::band (b, "dyn_attack"), "Attack", "Attack: how fast the dynamics of the band set in (ms)", 16.5f),
+      release (p, ids::band (b, "dyn_release"), "Release", "Release: how fast the band comes back (ms)", 16.5f),
+      density (p, ids::band (b, "dyn_density"), "Density", "Density of the spectral dynamics: low = broad, high = only the frequencies that stick out", 16.5f),
+      depth (p, ids::band (b, "depth"), "Depth", "Depth: moves what the band boosts further back, wider and softer; what it cuts leaves the middle and stays at the sides", 24.8f),
       dynamics (EqGlyph::power, "Dynamics of the band on or off"),
       spectral (EqGlyph::spectral, "Spectral: moves only the frequencies in the band that stick out (adds latency)"),
       tilt (EqGlyph::tilt, "Tilt: spectral dynamics expect less level towards the highs, as in music"),
@@ -40,7 +40,7 @@ EqManualPanel::Band::Band (StAgProcessor& p, int b)
     attack.text = release.text = milliseconds;
     density.text = [] (float v) { return juce::String (juce::roundToInt (v)); };
     depth.text = [] (float v) { return juce::String (juce::roundToInt (v)) + " %"; };
-    depth.textHeight = 12.7f;
+    depth.textHeight = 13.2f;
     dynamics.parameter = &p.param (ids::band (b, "dyn_on"));
     spectral.parameter = &p.param (ids::band (b, "dyn_spectral"));
     tilt.parameter = &p.param (ids::band (b, "dyn_tilt"));
@@ -247,7 +247,7 @@ void EqManualPanel::paint (juce::Graphics& g)
     {
         // "Gain Range", together in the middle under their dial
         const auto font = st::fonts::semibold (11.3f);
-        const float w0 = st::fonts::stringWidth (font, "Gain"), w1 = st::fonts::stringWidth (font, "Range"), gap = 5.8f, x = 50.0f - 0.5f * (w0 + w1 + gap);
+        const float w0 = st::fonts::stringWidth (font, "Gain"), w1 = st::fonts::stringWidth (font, "Range"), gap = 5.8f, x = 53.6f - 0.5f * (w0 + w1 + gap);
         g.setFont (font);
         g.setColour (ink.withMultipliedAlpha (has));
         g.drawText ("Gain", juce::Rectangle<float> (x, captionY - 7.0f, w0 + 2.0f, 14.0f), juce::Justification::centredLeft, false);

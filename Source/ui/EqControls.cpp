@@ -22,14 +22,14 @@ namespace
     {
         const int gap = text.indexOfChar (' ');
         const auto number = gap < 0 ? text : text.substring (0, gap), unit = gap < 0 ? juce::String() : text.substring (gap + 1);
-        auto big = st::fonts::semibold (height), small = st::fonts::medium (height * 0.94f);
-        const float space = unit.isEmpty() ? 0.0f : height * 0.3f;
+        auto big = st::fonts::semibold (height), small = st::fonts::medium (height * 0.84f);
+        const float space = unit.isEmpty() ? 0.0f : height * 0.27f;
         float w = st::fonts::stringWidth (big, number), u = unit.isEmpty() ? 0.0f : st::fonts::stringWidth (small, unit);
         if (w + u + space > widest)
         {
             const float k = widest / (w + u + space);
             big = st::fonts::semibold (height * k);
-            small = st::fonts::medium (height * 0.94f * k);
+            small = st::fonts::medium (height * 0.84f * k);
             w *= k;
             u *= k;
         }
@@ -279,7 +279,7 @@ float EqScale::xForHz (float hz) const noexcept { return rulerLeft + rulerWidth 
 float EqScale::gripX (int side) const noexcept
 {
     const float x = xForHz (param.convertFrom0to1 (normValue));
-    const float half = juce::jmax (6.4f, st::FrequencyScale::halfWidthOctaves (q) * rulerWidth / std::log2 (1000.0f));      // never on top of each other
+    const float half = 2.0f + juce::jmax (4.8f, st::FrequencyScale::halfWidthOctaves (q) * rulerWidth / std::log2 (1000.0f));      // never on top of each other
     return juce::jlimit (rulerWell.getX() + 4.6f, rulerWell.getRight() - 4.6f, x + (float) side * half);
 }
 
@@ -535,7 +535,7 @@ EqGainDial::EqGainDial (StAgProcessor& p, int band)
 }
 
 /** Small gains open up, so that a few dB are easy to see; the range of the dial stays +-24 dB. */
-float EqGainDial::angleOf (float db) noexcept { return (db < 0.0f ? -end : end) * std::pow (juce::jmin (1.0f, std::abs (db) / 24.0f), 0.72f); }
+float EqGainDial::angleOf (float db, float bend) noexcept { return (db < 0.0f ? -end : end) * std::pow (juce::jmin (1.0f, std::abs (db) / 24.0f), bend); }
 
 bool EqGainDial::onRing (juce::Point<float> p) const
 {
@@ -593,10 +593,10 @@ void EqGainDial::paint (juce::Graphics& g)
     g.setColour (bright (style::controlColour(), faceHot ? 0.5f : 0.1f));
     const float at = gainFace - 4.9f;
     if (std::abs (gain) < 0.05f) g.fillRoundedRectangle (juce::Rectangle<float> (1.9f, 5.0f).withCentre ({ c.x, c.y - at }), 0.95f);
-    else arc (g, at, 0.0f, from, 2.3f);
+    else arc (g, at, 0.0f, angleOf (gain, 0.53f), 2.3f);
 
     if (valueEntry.isOpen()) return;
-    drawCentred (g, signedValue (gain), moves || ringHot ? c.translated (0.0f, -2.0f) : c.translated (0.0f, 0.6f), 12.7f, t.text, 31.0f);
+    drawCentred (g, signedValue (gain), moves || ringHot ? c.translated (0.0f, -2.0f) : c.translated (0.0f, 0.6f), 13.1f, t.text, 32.0f);
     if (! moves && ! ringHot) return;
     g.setFont (st::fonts::semibold (10.9f));
     g.setColour (purple (ringHot ? 0.45f : 0.2f));
@@ -802,10 +802,10 @@ void EqThreshold::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWh
 void paintGlyph (juce::Graphics& g, EqGlyph glyph, juce::Point<float> c, juce::Colour colour)
 {
     using Icon = st::icons::Icon;
-    const auto box = juce::Rectangle<float> (16.4f, 16.4f).withCentre (c);
-    if (glyph == EqGlyph::power)  { st::icons::draw (g, Icon::power, box.translated (0.0f, -0.2f), colour, 1.2f); return; }
-    if (glyph == EqGlyph::close)  { st::icons::draw (g, Icon::close, box, colour, 1.2f); return; }
-    if (glyph == EqGlyph::listen) { st::icons::draw (g, Icon::headphones, box.reduced (0.9f), colour, 1.2f); return; }
+    const auto box = juce::Rectangle<float> (14.6f, 14.6f).withCentre (c);
+    if (glyph == EqGlyph::power)  { st::icons::draw (g, Icon::power, box.translated (0.0f, -0.2f), colour, 1.45f); return; }
+    if (glyph == EqGlyph::close)  { st::icons::draw (g, Icon::close, box.reduced (0.6f), colour, 1.4f); return; }
+    if (glyph == EqGlyph::listen) { st::icons::draw (g, Icon::headphones, box, colour, 1.35f); return; }
     juce::Path p;
     auto line = [&] (float x0, float y0, float x1, float y1) { p.startNewSubPath (c.x + x0, c.y + y0); p.lineTo (c.x + x1, c.y + y1); };
     if (glyph == EqGlyph::spectral)
@@ -831,7 +831,7 @@ void paintGlyph (juce::Graphics& g, EqGlyph glyph, juce::Point<float> c, juce::C
         p.lineTo (c.x + 3.6f, c.y - 4.7f);
     }
     g.setColour (colour);
-    g.strokePath (p, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.strokePath (p, juce::PathStrokeType (1.35f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
 EqButton::EqButton (EqGlyph x, const juce::String& tooltip) : glyph (x)
@@ -912,13 +912,13 @@ void EqChoice::paint (juce::Graphics& g)
     if (forShape)
     {
         g.setColour (ink);
-        g.strokePath (eqbands::shapeGlyph ((Shape) index(), juce::Rectangle<float> (12.2f, 6.8f).withCentre ({ r.getX() + 14.0f, y })),
-                      juce::PathStrokeType (1.35f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.strokePath (eqbands::shapeGlyph ((Shape) index(), juce::Rectangle<float> (10.8f, 5.8f).withCentre ({ r.getX() + 14.0f, y + 0.3f })),
+                      juce::PathStrokeType (1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
     else eqbands::paintPlacement (g, (Placement) index(), { r.getX() + 14.2f, y }, ink);
     const auto name = forShape ? shapeNames[index()] : placementNames[index()];
     const auto area = r.withTrimmedLeft (forShape ? 26.0f : 26.4f).withTrimmedRight (16.5f);
-    float height = 11.9f;
+    float height = 12.1f;
     const float w = st::fonts::stringWidth (st::fonts::semibold (height), name);
     if (w > area.getWidth()) height *= area.getWidth() / w;                     // "Band Pass", "High Shelf"
     g.setFont (st::fonts::semibold (height));
@@ -967,15 +967,15 @@ void EqAmount::paint (juce::Graphics& g)
     g.setColour (juce::Colours::white.withAlpha (hot ? 0.17f : 0.08f));
     g.drawRoundedRectangle (r.reduced (0.35f), 7.25f, 0.7f);
     if (isTyping()) return;
-    const auto small = st::fonts::semibold (11.1f), big = st::fonts::semibold (11.9f);
+    const auto small = st::fonts::semibold (11.1f), big = st::fonts::semibold (11.6f);
     const auto value = juce::String (juce::roundToInt (param.convertFrom0to1 (normValue)));
-    const float name = st::fonts::stringWidth (small, "Scale"), number = st::fonts::stringWidth (big, value), x = r.getCentreX() - 0.5f * (name + 2.8f + number);
+    const float name = st::fonts::stringWidth (small, "Scale"), number = st::fonts::stringWidth (big, value), x = r.getCentreX() - 0.5f * (name + 2.3f + number);
     g.setFont (small);
     g.setColour (hot ? t.text : t.textDim);
     g.drawText ("Scale", juce::Rectangle<float> (x, r.getY(), name + 2.0f, r.getHeight()), juce::Justification::centredLeft, false);
     g.setFont (big);
     g.setColour (t.text);
-    g.drawText (value, juce::Rectangle<float> (x + name + 2.8f, r.getY(), number + 2.0f, r.getHeight()), juce::Justification::centredLeft, false);
+    g.drawText (value, juce::Rectangle<float> (x + name + 2.3f, r.getY(), number + 2.0f, r.getHeight()), juce::Justification::centredLeft, false);
 }
 
 } // namespace stag

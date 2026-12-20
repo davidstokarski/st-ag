@@ -53,7 +53,7 @@ public:
 
 private:
     using Columns = ColumnRaster::Columns;
-    using Samples = std::vector<float>;                  // dB every `step` px across the display
+    using Samples = std::vector<float>;                  // dB every `sampleStep` px across the display
 
     StAgProcessor& proc;
     ViewState& view;
@@ -62,7 +62,7 @@ private:
     st::SpectrumAnalyzer before, after;
 
     // What the curves are made of. Everything is worked out only when what it depends on has changed.
-    static constexpr float step = 3.0f;
+    static constexpr float sampleStep = 3.0f;
     struct Band
     {
         BandParams params;
@@ -110,6 +110,8 @@ private:
     void toColumns (const Samples& db, Columns& y) const;
     void toColumns (const Samples& db, Columns& y, float lowest, float highest) const;
     float lineBottom() const noexcept { return (float) freeHeight - 3.0f; }
+    /** The open card begins a little above the end of the free height. */
+    float handleBottom() const noexcept { return (float) freeHeight - 35.0f; }
     float tall() const noexcept { return (float) freeHeight + 6.0f; }
 
     // the picture
