@@ -161,11 +161,28 @@ void StAgProcessor::setModuleOrder (const ModuleOrder& order)
     p.endChangeGesture();
 }
 
+void StAgProcessor::setStateInformation (const void* data, int size)
+{
+    ProcessorBase::setStateInformation (data, size);
+    // a host may restore a session and bounce right away, so nothing of this waits for the message loop
+    repairParameters();
+    updateKeepParameters();
+    restoreLearned();
+    if (juce::MessageManager::existsAndIsCurrentThread()) applyPendingChanges();
+}
+
 void StAgProcessor::stateRestored()
 {
+    repairParameters();                          // presets, too, are files that can be broken
     updateKeepParameters();
     restoreLearned();
     applyPendingChanges();
+}
+
+void StAgProcessor::repairParameters()
+{
+    for (auto* p : getParameters())
+        if (! std::isfinite (p->getValue())) p->setValueNotifyingHost (p->getDefaultValue());
 }
 
 void StAgProcessor::applyPendingChanges()
@@ -378,11 +395,11 @@ void StAgProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         float l[kMaxChunk], r[kMaxChunk];
         std::copy_n (buffer.getReadPointer (0, start), n, l);
         std::copy_n (buffer.getReadPointer (ins > 1 && buffer.getNumChannels() > 1 ? 1 : 0, start), n, r);
-        // a broken number from the host must not stay in the filters
+        // a broken number from the host must not stay in the filters (36 dB over full scale is no guitar any more)
         for (int i = 0; i < n; ++i)
         {
-            if (! std::isfinite (l[i])) l[i] = 0.0f;
-            if (! std::isfinite (r[i])) r[i] = 0.0f;
+            l[i] = std::isfinite (l[i]) ? juce::jlimit (-64.0f, 64.0f, l[i]) : 0.0f;
+            r[i] = std::isfinite (r[i]) ? juce::jlimit (-64.0f, 64.0f, r[i]) : 0.0f;
         }
         engine.process (l, r, n, readSettings());
         if (outs > 1 && buffer.getNumChannels() > 1)
