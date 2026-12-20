@@ -1327,6 +1327,54 @@ static test::Suite dump ("mics: dump", []
         writeWav (dir.getChildFile ("ir_" + juce::String (p.name).replaceCharacter (' ', '_') + ".wav"), response, 48000.0);
     }
     writeWav (dir.getChildFile ("test_dry.wav"), guitarSound (48000.0, 5.0), 48000.0);
-    writeWav (dir.getChildFile ("pickup_dry.wav"), pickupSound (48000.0, 5.0), 48000.0);
+    const auto pickup = pickupSound (48000.0, 5.0);
+    writeWav (dir.getChildFile ("pickup_dry.wav"), pickup, 48000.0);
+    // the pickup through the mics: the factory pair, then one mic in each place
+    {
+        auto wet = pickup;
+        auto p = factoryMics();
+        p.blend = 1.0f;
+        useMics (wet, 48000.0, p);
+        writeWav (dir.getChildFile ("pickup_factory.wav"), wet, 48000.0);
+    }
+    for (auto& where : places)
+    {
+        auto wet = pickup;
+        auto p = oneMic (place (where.m, where.x, where.y, where.d, where.a));
+        useMics (wet, 48000.0, p);
+        writeWav (dir.getChildFile ("pickup_" + juce::String (where.name).replaceCharacter (' ', '_') + ".wav"), wet, 48000.0);
+    }
+    // Body all the way, plugged in; Squeak on slides between chords
+    {
+        auto wet = pickup;
+        BodyParams bp;
+        bp.amount = 1.0f;
+        bp.boom = 0.5f;
+        Body body;
+        body.prepare (48000.0);
+        chunks (wet, [&] (float* const* x, int n, int) { body.process (x, n, bp); });
+        writeWav (dir.getChildFile ("pickup_body.wav"), wet, 48000.0);
+    }
+    {
+        PickupGuitar g (48000.0, 5.0);
+        const double chords[2][6] = { { 82.4, 123.5, 164.8, 207.7, 246.9, 329.6 }, { 110.0, 164.8, 220.0, 277.2, 329.6, 440.0 } };
+        std::vector<double> times;
+        for (int k = 0; k < 6; ++k)
+        {
+            for (int s = 0; s < 6; ++s) g.pluck (0.05 + 0.8 * k + 0.011 * s, chords[k % 2][s], 0.2, 2.0);
+            times.push_back (0.05 + 0.8 * k + 0.45);
+        }
+        auto played = g.sound();
+        juce::Random rng (3);
+        const auto squeaks = squeakSound (48000.0, 5.0, times, 0.5, rng, 3000.0, 1700.0);
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < played.getNumSamples(); ++i) played.addSample (c, i, squeaks[(size_t) i]);
+        writeWav (dir.getChildFile ("squeaks_dry.wav"), played, 48000.0);
+        SqueakParams sp;
+        sp.amount = 1.0f;
+        Squeak squeak;
+        squeak.prepare (48000.0);
+        chunks (played, [&] (float* const* x, int n, int) { squeak.process (x, n, sp); });
+        writeWav (dir.getChildFile ("squeaks_taken.wav"), played, 48000.0);
+    }
     std::cout << "  offset at the factory places: " << VirtualMics::offsetMs (factoryMics()) << " ms" << std::endl;
 });
