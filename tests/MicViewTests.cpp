@@ -36,3 +36,16 @@ namespace
     };
     test::ViewShot sheet ("mic_sheet", {}, [] (StAgProcessor&) -> std::unique_ptr<juce::Component> { return std::make_unique<MicSheet>(); }, 3);
 }
+
+//==============================================================================
+namespace
+{
+    void micState (StAgProcessor& p)
+    {
+        test::designState (p);
+        p.uiState.setProperty ("view", 1, nullptr);
+        p.uiState.setProperty ("mic", 0, nullptr);
+    }
+    test::Shot e1 ("mic_1E", micState);
+    test::Shot f1 ("mic_1F", [] (StAgProcessor& p) { micState (p); p.uiState.setProperty ("mic", 1, nullptr); });
+}
