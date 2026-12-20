@@ -995,6 +995,209 @@ static test::Suite squeakTest ("mics: squeak", []
     test::check (wrong == 0, "amount 0 changes " + juce::String (wrong) + " samples");
 });
 
+//==============================================================================
+namespace
+{
+/** What a tuner shows over a stretch of a sound, read after every chunk. */
+struct TunerLog
+{
+    std::vector<Tuner::Reading> readings;
+    std::vector<double> times;
+};
+
+TunerLog listen (const Buffer& sound, double fs, float ref = 440.0f)
+{
+    Tuner t;
+    t.prepare (fs);
+    TunerLog log;
+    auto b = sound;
+    chunks (b, [&] (float* const* x, int n, int at) { t.process (x, n, ref); log.readings.push_back (t.read()); log.times.push_back ((at + n) / fs); });
+    return log;
+}
+}
+
+static test::Suite tunerAccuracy ("mics: tuner reads plucked strings", []
+{
+    // detuned by odd amounts so that rounding hides nothing; stiffer strings lower down
+    struct Case { const char* name; double hz, cents, stiffness, position; };
+    const Case cases[] = { { "C2 (12-string)", 65.406, -13.7, 1.6e-4, 0.15 }, { "E2", 82.407, 7.3, 1.3e-4, 0.18 }, { "A2", 110.0, -3.1, 1.0e-4, 0.12 },
+                           { "D3", 146.83, 18.4, 8.0e-5, 0.2 }, { "G3", 196.0, -24.6, 6.0e-5, 0.18 }, { "B3", 246.94, 2.2, 5.0e-5, 0.25 },
+                           { "E4", 329.63, -9.9, 4.0e-5, 0.18 }, { "A4", 440.0, 31.0, 3.0e-5, 0.1 }, { "E5", 659.26, -5.5, 3.0e-5, 0.3 }, { "B5", 987.77, 11.0, 3.0e-5, 0.2 } };
+    for (double fs : { 44100.0, 48000.0, 96000.0, 192000.0 })
+    {
+        double worstError = 0.0, worstSpread = 0.0, slowest = 0.0;
+        int wrongNotes = 0;
+        juce::String table;
+        for (const auto& c : cases)
+        {
+            PickupGuitar g (fs, 2.6);
+            g.inharmonicity = c.stiffness;
+            const double hz = c.hz * std::pow (2.0, c.cents / 1200.0);
+            g.pluck (0.1, hz, 0.25, 2.5, c.position);
+            const auto log = listen (g.sound (true, -75.0), fs);
+            // what a tuner should read: the first partial, which the stiffness raises a little
+            const double midi = 69.0 + 12.0 * std::log2 (hz * std::sqrt (1.0 + c.stiffness) / 440.0);
+            const int expected = (int) std::lround (midi);
+            const double expectedCents = 100.0 * (midi - expected);
+            const double end = 0.1 + 0.75 * 2.5 / (1.0 + std::pow (hz / 2200.0, 1.1));
+            double first = -1.0, error = 0.0, low = 1.0e9, high = -1.0e9, sum = 0.0;
+            int wrong = 0, count = 0;
+            for (size_t i = 0; i < log.readings.size(); ++i)
+            {
+                const auto r = log.readings[i];
+                const double t = log.times[i];
+                if (first < 0.0 && r.note == expected) first = t - 0.1;
+                if (t < 0.55 || t > end) continue;          // from shortly after the pluck until it has died away by 45 dB
+                if (r.note != expected) { ++wrong; continue; }
+                error = juce::jmax (error, std::abs (r.cents - expectedCents));
+                low = juce::jmin (low, (double) r.cents);
+                high = juce::jmax (high, (double) r.cents);
+                sum += r.cents;
+                ++count;
+            }
+            const double spread = count > 0 ? high - low : 0.0;
+            worstError = juce::jmax (worstError, error);
+            worstSpread = juce::jmax (worstSpread, spread);
+            slowest = juce::jmax (slowest, first);
+            wrongNotes += wrong;
+            if (fs == 48000.0)
+                table << "    " << juce::String (c.name).paddedRight (' ', 15) << " true " << juce::String (expectedCents, 2).paddedLeft (' ', 6) << " c, read "
+                      << juce::String (count > 0 ? sum / count : 0.0, 2).paddedLeft (' ', 6) << " c, worst " << juce::String (error, 2) << " c, spread "
+                      << juce::String (spread, 2) << " c, shown after " << juce::roundToInt (first * 1000.0) << " ms" << (wrong > 0 ? ", WRONG NOTE " + juce::String (wrong) + " times" : juce::String()) << "\n";
+            test::check (wrong == 0, juce::String (c.name) + " at " + juce::String (fs) + ": the wrong note (or none) " + juce::String (wrong) + " times");
+            test::check (error <= 1.0, juce::String (c.name) + " at " + juce::String (fs) + ": off by " + juce::String (error, 2) + " cents");
+            test::check (spread <= 0.6, juce::String (c.name) + " at " + juce::String (fs) + ": the reading wanders " + juce::String (spread, 2) + " cents");
+            test::check (first > 0.0 && first < 0.5, juce::String (c.name) + " at " + juce::String (fs) + ": shown after " + juce::String (first, 2) + " s");
+        }
+        std::cout << "  " << juce::roundToInt (fs) << " Hz: worst " << juce::String (worstError, 2) << " cents, wanders " << juce::String (worstSpread, 2)
+                  << " cents, wrong notes " << wrongNotes << ", shown within " << juce::roundToInt (slowest * 1000.0) << " ms" << std::endl;
+        if (table.isNotEmpty()) std::cout << table;
+    }
+});
+
+static test::Suite tunerPlaying ("mics: tuner while tuning", []
+{
+    for (double fs : { 44100.0, 96000.0 })
+    {
+        auto readAt = [] (const TunerLog& log, double from, double to, int note, double& lowCents, double& highCents)
+        {
+            int right = 0, all = 0;
+            lowCents = 1.0e9;
+            highCents = -1.0e9;
+            for (size_t i = 0; i < log.readings.size(); ++i)
+                if (log.times[i] >= from && log.times[i] <= to)
+                {
+                    ++all;
+                    if (log.readings[i].note != note) continue;
+                    ++right;
+                    lowCents = juce::jmin (lowCents, (double) log.readings[i].cents);
+                    highCents = juce::jmax (highCents, (double) log.readings[i].cents);
+                }
+            return right == all;
+        };
+        double low = 0.0, high = 0.0;
+        // a twelve-string's low course: the string and its octave string together read as the low one
+        {
+            PickupGuitar g (fs, 2.5);
+            g.inharmonicity = 1.4e-4;
+            g.pluck (0.1, 65.406, 0.25, 2.5, 0.15);
+            g.inharmonicity = 5.0e-5;
+            g.pluck (0.1, 130.81 * std::pow (2.0, 1.5 / 1200.0), 0.18, 2.2, 0.15);
+            const auto log = listen (g.sound(), fs);
+            const double expected = 100.0 * std::log2 (std::sqrt (1.0 + 1.4e-4));
+            test::check (readAt (log, 0.55, 1.6, 36, low, high), "a twelve-string course is not read as C2 at " + juce::String (fs));
+            test::check (std::abs (low - expected) < 1.0 && std::abs (high - expected) < 1.0, "the course reads " + juce::String (low, 2) + " .. " + juce::String (high, 2) + " cents");
+        }
+        // string after string, the last one still ringing
+        {
+            PickupGuitar g (fs, 4.5);
+            const double strings[] = { 82.407, 110.0, 146.83, 196.0 };
+            for (int k = 0; k < 4; ++k) g.pluck (0.1 + 1.0 * k, strings[k] * std::pow (2.0, (k - 1.5) * 3.0 / 1200.0), 0.25, 3.0);
+            const auto log = listen (g.sound(), fs);
+            for (int k = 0; k < 4; ++k)
+            {
+                const bool right = readAt (log, 0.1 + 1.0 * k + 0.45, 0.1 + 1.0 * k + 1.0, 40 + 5 * k, low, high);
+                const double expected = (k - 1.5) * 3.0 + 100.0 * std::log2 (std::sqrt (1.0 + 6.0e-5));
+                test::check (right && std::abs (low - expected) < 1.0 && std::abs (high - expected) < 1.0,
+                             "string " + juce::String (k + 1) + " after the one before: " + (right ? juce::String (low, 2) + " .. " + juce::String (high, 2) + " cents" : juce::String ("the wrong note")));
+            }
+        }
+        // the reference pitch moves the reading
+        {
+            PickupGuitar g (fs, 1.6);
+            g.pluck (0.1, 442.0 / std::sqrt (1.0 + 6.0e-5), 0.25, 2.5);
+            const auto log = listen (g.sound(), fs, 442.0f);
+            test::check (readAt (log, 0.5, 1.2, 69, low, high) && std::abs (low) < 0.5 && std::abs (high) < 0.5, "A at 442 Hz with 442 Hz as A reads " + juce::String (low, 2) + " .. " + juce::String (high, 2) + " cents");
+        }
+        // soft, with hiss 50 dB under it
+        {
+            PickupGuitar g (fs, 2.0);
+            g.pluck (0.1, 196.0, 0.03, 2.5);
+            const auto log = listen (g.sound (true, -65.0), fs);
+            test::check (readAt (log, 0.5, 1.2, 55, low, high) && std::abs (low - 0.05) < 1.0 && std::abs (high - 0.05) < 1.0, "a soft G3 over hiss reads " + juce::String (low, 2) + " .. " + juce::String (high, 2) + " cents");
+        }
+    }
+});
+
+static test::Suite tunerQuiet ("mics: tuner stays quiet on silence, noise and chords", []
+{
+    for (double fs : { 44100.0, 48000.0, 96000.0 })
+    {
+        const int length = (int) (2.5 * fs);
+        auto count = [] (const TunerLog& log, double from, double to)
+        {
+            int shown = 0, changes = 0, last = -2;
+            for (size_t i = 0; i < log.readings.size(); ++i)
+                if (log.times[i] >= from && log.times[i] <= to)
+                {
+                    shown += log.readings[i].note >= 0 ? 1 : 0;
+                    changes += last != -2 && log.readings[i].note != last ? 1 : 0;
+                    last = log.readings[i].note;
+                }
+            return std::pair<int, int> (shown, changes);
+        };
+        // silence, hiss, loud noise
+        Buffer silence (2, length);
+        silence.clear();
+        test::check (count (listen (silence, fs), 0.0, 2.5).first == 0, "silence shows a note");
+        juce::Random rng (9);
+        for (float noiseDb : { -70.0f, -40.0f, -12.0f })
+        {
+            Buffer noise (2, length);
+            const float a = juce::Decibels::decibelsToGain (noiseDb);
+            for (int i = 0; i < length; ++i) { const float v = a * (rng.nextFloat() * 2.0f - 1.0f); noise.setSample (0, i, v); noise.setSample (1, i, v); }
+            const auto [shown, changes] = count (listen (noise, fs), 0.0, 2.5);
+            test::check (shown == 0, "noise at " + juce::String (noiseDb) + " dB shows a note " + juce::String (shown) + " times");
+        }
+        // strummed chords: nothing, and no flicker, while they ring
+        const double chords[5][6] = { { 82.4, 123.5, 164.8, 207.7, 246.9, 329.6 }, { 82.4, 110.0, 164.8, 220.0, 261.6, 329.6 }, { 98.0, 123.5, 146.8, 196.0, 293.7, 392.0 },
+                                      { 130.8, 164.8, 196.0, 261.6, 329.6, 0.0 }, { 146.8, 220.0, 293.7, 370.0, 0.0, 0.0 } };
+        juce::String line;
+        int worst = 0;
+        for (const auto& chord : chords)
+        {
+            PickupGuitar g (fs, 2.5);
+            int s = 0;
+            for (double hz : chord) if (hz > 0.0) g.pluck (0.1 + 0.012 * s++, hz, 0.22, 2.2);
+            const auto [shown, changes] = count (listen (g.sound(), fs), 0.1, 2.0);
+            worst = juce::jmax (worst, shown);
+            line << shown << " ";
+            test::check (shown == 0 && changes == 0, "a chord shows a note " + juce::String (shown) + " times, changes " + juce::String (changes) + " times at " + juce::String (fs));
+        }
+        std::cout << "  " << juce::roundToInt (fs) << " Hz: readings shown during five chords: " << line << std::endl;
+
+        // after a chord, a single string is read again
+        PickupGuitar g (fs, 4.0);
+        for (int s = 0; s < 6; ++s) g.pluck (0.1 + 0.012 * s, chords[0][s], 0.22, 2.2);
+        g.pluck (2.0, 110.0, 0.3, 2.5);
+        const auto log = listen (g.sound(), fs);
+        int a2 = 0, all = 0;
+        for (size_t i = 0; i < log.readings.size(); ++i)
+            if (log.times[i] > 2.6 && log.times[i] < 3.6) { ++all; a2 += log.readings[i].note == 45 ? 1 : 0; }
+        test::check (a2 == all, "after a chord, A2 is read " + juce::String (a2) + " of " + juce::String (all) + " times");
+    }
+});
+
 static test::Suite dump ("mics: dump", []
 {
     const auto dir = dumpFolder();
@@ -1020,7 +1223,7 @@ static test::Suite dump ("mics: dump", []
         csv << "\n";
     }
     dir.getChildFile ("curves.csv").replaceWithText (csv);
-    writeWav (dir.getChildFile ("ir_factory.wav"), [] { auto b = impulse (48000.0, [] { auto p = factoryMics(); p.blend = 1.0f; return p; }()); b.applyGain (0.25f); return b; }(), 48000.0);
+    writeWav (dir.getChildFile ("ir_factory.wav"), [] { auto response = impulse (48000.0, [] { auto mics = factoryMics(); mics.blend = 1.0f; return mics; }()); response.applyGain (0.25f); return response; }(), 48000.0);
     for (auto& p : places)
     {
         auto response = impulse (48000.0, oneMic (place (p.m, p.x, p.y, p.d, p.a)));
