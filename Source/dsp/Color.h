@@ -33,7 +33,7 @@ private:
     float gain = 1.0f, level = 1.0f;                     // into the curve, and back
     float typeFade = 1.0f, tape = 1.0f;
     SatType type = SatType::tape;
-    bool running = false;
+    bool running = false, fresh = true;
 };
 
 /** Makes a single guitar wide. Natural spreads its sound between the sides without touching the sum (mono stays exactly as it

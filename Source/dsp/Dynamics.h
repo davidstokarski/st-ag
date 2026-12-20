@@ -50,7 +50,7 @@ private:
     double fs = 48000.0;
     int tick = 4;                                        // samples between two steps of the gain (about 0.08 ms)
     st::dsp::LinearSmoother engaged, isMulti, output { 1.0f }, blend { 1.0f };
-    bool idle = true, singleRuns = false, multiRuns = false;
+    bool idle = true, singleRuns = false, multiRuns = false, fresh = true;
     float amount = 0.0f;                                 // glides after the knob
 
     // Smooth and Punch: one gain for the whole sound

@@ -141,14 +141,17 @@ void Saturate::reset() noexcept
 {
     clean.reset();
     mix.setCurrentAndTarget (0.0f);
-    output.setCurrentAndTarget (output.getTarget());
+    output.setCurrentAndTarget (1.0f);
     running = false;
+    fresh = true;
 }
 
 void Saturate::process (float* const* x, int n, const SaturateParams& p) noexcept
 {
     const bool wanted = p.on && p.drive > 0.0005f && p.mix > 0.0005f;
     output.setTarget (p.on ? dbToGain (p.outputDb) : 1.0f);
+    if (fresh) output.setCurrentAndTarget (output.getTarget());      // the first sound is already at its level
+    fresh = false;
 
     float add[2][kMaxChunk];
     const bool run = wanted || mix.getCurrent() > 0.0f;
@@ -347,6 +350,7 @@ void Widen::prepare (double sampleRate)
 void Widen::reset() noexcept
 {
     running = false;
+    current = 0;
     width.setCurrentAndTarget (0.0f);
 }
 
