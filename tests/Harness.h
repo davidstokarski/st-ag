@@ -33,4 +33,6 @@ void setBand (StAgProcessor&, int band, const juce::String& suffix, float plainV
 void designState (StAgProcessor&);
 /** Plays `blocks` blocks of the test guitar (tests/Guitar.h) through the plug-in (continues between calls). */
 void runGuitar (StAgProcessor&, int blocks, int blockSize = 512);
+/** Milliseconds of work of this thread, for timing drawing: what other programs on the machine do doesn't count (clock time on Windows). */
+double threadMs();
 }

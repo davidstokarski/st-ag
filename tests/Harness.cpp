@@ -4,6 +4,9 @@
  #include <filesystem>
  #include <unistd.h>
 #endif
+#if ! JUCE_WINDOWS
+ #include <time.h>
+#endif
 
 namespace test
 {
@@ -194,6 +197,17 @@ static int run (int argc, char** argv)
               << (skips > 0 ? ", " + juce::String (skips) + " SKIPPED" : juce::String()) << ")" << std::endl;
     return failed == 0 && ran > 0 ? 0 : 1;
 }
+
+double threadMs()
+{
+   #if JUCE_WINDOWS
+    return juce::Time::getMillisecondCounterHiRes();
+   #else
+    timespec t {};
+    clock_gettime (CLOCK_THREAD_CPUTIME_ID, &t);
+    return 1000.0 * (double) t.tv_sec + 1.0e-6 * (double) t.tv_nsec;
+   #endif
+}
 }
 
 int main (int argc, char** argv)
@@ -211,4 +225,5 @@ int main (int argc, char** argv)
    #else
     return test::run (argc, argv);
    #endif
+
 }

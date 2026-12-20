@@ -94,16 +94,7 @@ namespace
     void click (juce::Component& c, juce::Point<float> p) { st::testing::click (c, p); }
 
     /** Milliseconds of work of this thread: what other programs on the machine do doesn't count. */
-    double busy()
-    {
-       #if JUCE_WINDOWS
-        return juce::Time::getMillisecondCounterHiRes();
-       #else
-        timespec t {};
-        clock_gettime (CLOCK_THREAD_CPUTIME_ID, &t);
-        return 1000.0 * (double) t.tv_sec + 1.0e-6 * (double) t.tv_nsec;
-       #endif
-    }
+    double busy() { return test::threadMs(); }
 }
 
 //==============================================================================
