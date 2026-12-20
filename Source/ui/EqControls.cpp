@@ -672,17 +672,20 @@ void EqSlopeDial::paint (juce::Graphics& g)
     g.fillEllipse (circle (gainOuter));
     g.setColour (juce::Colours::white.withAlpha (0.075f));
     g.drawEllipse (circle (gainOuter - 0.3f), 0.7f);
+    // the steps on the ring, lit up to the one that is set
     auto angle = [most] (int i) { return end * (2.0f * (float) i / (float) most - 1.0f); };
+    g.setColour (juce::Colours::white.withAlpha (0.085f));
+    arc (g, gainRing, -end, end, 5.2f);
+    const auto warm = bright (style::controlColour(), hot ? 0.4f : 0.1f);
+    g.setColour (warm.withAlpha (0.55f));
+    if (index > 0) arc (g, gainRing, -end, angle (index), 2.4f);
     for (int i = 0; i <= most; ++i)
     {
-        g.setColour (i <= index ? bright (style::controlColour(), hot ? 0.4f : 0.1f).withAlpha (i == index ? 1.0f : 0.6f) : juce::Colours::white.withAlpha (0.16f));
-        const float r = i == index ? 2.1f : 1.5f;
+        g.setColour (i == index ? warm : i < index ? warm.withAlpha (0.8f) : juce::Colours::white.withAlpha (0.24f));
+        const float r = i == index ? 2.2f : 1.3f;
         g.fillEllipse (juce::Rectangle<float> (2.0f * r, 2.0f * r).withCentre (c.getPointOnCircumference (gainRing, angle (i))));
     }
     paintFace (g, gainFace, hot);
-    g.setColour (bright (style::controlColour(), hot ? 0.5f : 0.1f));
-    if (index > 0) arc (g, gainFace - 4.9f, -end, angle (index), 2.3f);
-    else g.fillEllipse (juce::Rectangle<float> (2.6f, 2.6f).withCentre (c.getPointOnCircumference (gainFace - 4.9f, -end)));
     if (valueEntry.isOpen()) return;
     drawCentred (g, slopeNames[index].upToFirstOccurrenceOf (" ", false, false), c.translated (0.0f, -2.0f), 12.7f, t.text, 31.0f);
     g.setFont (st::fonts::medium (9.2f));
@@ -917,7 +920,7 @@ void EqChoice::paint (juce::Graphics& g)
     }
     else eqbands::paintPlacement (g, (Placement) index(), { r.getX() + 14.2f, y }, ink);
     const auto name = forShape ? shapeNames[index()] : placementNames[index()];
-    const auto area = r.withTrimmedLeft (forShape ? 26.0f : 26.4f).withTrimmedRight (16.5f);
+    const auto area = r.withTrimmedLeft (forShape ? 26.0f : 26.4f).withTrimmedRight (19.5f);
     float height = 12.1f;
     const float w = st::fonts::stringWidth (st::fonts::semibold (height), name);
     if (w > area.getWidth()) height *= area.getWidth() / w;                     // "Band Pass", "High Shelf"

@@ -1,5 +1,6 @@
 #include "Harness.h"
 #include <ui/EqTile.h>
+#include <st_shell/testing/st_gestures.h>
 
 using namespace stag;
 using test::check;
@@ -46,6 +47,25 @@ test::Shot cut       ("eq_2B_cut", [] (StAgProcessor& p) { test::designState (p)
 test::Shot eight     ("eq_2C_eight", eightBands);
 test::Shot layersOff ("eq_2D_profile_off", [] (StAgProcessor& p) { test::designState (p); test::set (p, ids::profileOn, 0.0f); test::setBand (p, 4, "on", 0.0f); });
 test::Shot silence   ("eq_2E_first_open", [] (StAgProcessor& p) { p.uiState.setProperty ("card", (int) ModuleId::eq, nullptr); });
+test::Shot hover     ("eq_4A_hover", test::designState, [] (StAgEditor& e)
+{
+    auto& d = e.getDisplay();
+    const auto at = d.handle (1);
+    d.mouseMove (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &d, &d, juce::Time(), at, juce::Time(), 0, false));
+});
+test::Shot typing    ("eq_4B_typing", test::designState, [] (StAgEditor& e) { e.getDisplay().typeValue (3); });
+test::Shot full      ("eq_4C_all_used", eightBands, [] (StAgEditor& e)
+{
+    auto& d = e.getDisplay();
+    const juce::Point<float> at (d.xForHz (300.0f), d.yForDb (-9.0f));
+    for (int clicks : { 1, 2 })
+    {
+        const juce::MouseEvent m (juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &d, &d, juce::Time(), at, juce::Time(), clicks, false);
+        d.mouseDown (m);
+        d.mouseUp (m);
+        if (clicks == 2) d.mouseDoubleClick (m);
+    }
+}, 1.0f, 30);
 test::Shot cardNoise    ("eq_3A_denoise",  [] (StAgProcessor& p) { otherCard (p, ModuleId::deNoise); });
 test::Shot cardSqueak   ("eq_3B_squeak",   [] (StAgProcessor& p) { otherCard (p, ModuleId::squeak); });
 test::Shot cardBody     ("eq_3C_body",     [] (StAgProcessor& p) { otherCard (p, ModuleId::body); });
@@ -297,6 +317,36 @@ static test::Suite hits ("eq view: hit areas", []
         }
     }
 
+    // every control explains itself and has the family's gestures
+    auto tips = [&] (juce::Component& root, const char* where)
+    {
+        std::function<void (juce::Component&)> look = [&] (juce::Component& c)
+        {
+            if (! c.isVisible()) return;
+            bool self = false, children = false;
+            c.getInterceptsMouseClicks (self, children);
+            const bool interactive = self && dynamic_cast<juce::TextEditor*> (&c) == nullptr && &c != &root
+                                     && dynamic_cast<EqManualPanel*> (&c) == nullptr && dynamic_cast<EqProfilePanel*> (&c) == nullptr && c.getNumChildComponents() == 0;
+            if (interactive)
+            {
+                auto* t = dynamic_cast<juce::TooltipClient*> (&c);
+                if (auto* tabsOf = dynamic_cast<EqTabs*> (&c)) tabsOf->mouseMove (event (c, { 10.0f, 10.0f }, { 10.0f, 10.0f }));
+                if (auto* scale = dynamic_cast<EqScale*> (&c)) scale->mouseMove (event (c, { 30.0f, 20.0f }, { 30.0f, 20.0f }));
+                check (t != nullptr && t->getTooltip().trim().isNotEmpty(), juce::String (where) + ": a tooltip for " + c.getBounds().toString());
+            }
+            for (auto* k : c.getChildren()) look (*k);
+        };
+        look (root);
+    };
+    tips (tile, "Manual");
+    int gestures = st::testing::checkGestures (tile.getManual(), [] (bool ok, const juce::String& what) { check (ok, "gestures: " + what); });
+    check (gestures >= 5, "the dials were checked: " + juce::String (gestures));
+    w.view().setProfileTab (true);
+    w.frames (60);
+    tips (tile, "Profile");
+    w.view().setProfileTab (false);
+    w.frames (60);
+
     // the handles stay in reach, also deep ones and over the cards
     auto& d = w.display();
     test::setBand (w.p, 2, "gain", -18.0f);
@@ -389,6 +439,7 @@ static test::Suite analysis ("eq view: analysis from start to result", []
     while (w.p.getEngine().eq.profile.isAnalysing() && ++n < 4000) w.play (1);
     w.p.applyPendingChanges();
     w.frames (60);
+    std::cout << "  analyzed after " << juce::String (n * 1024 / 48000.0, 1) << " s of playing" << std::endl;
     check (w.p.getEngine().eq.profile.hasMeasured() && panel.getStage() == EqProfilePanel::Stage::result, "the result after " + juce::String (n / 60.0, 1) + " s of playing");
     check (w.display().profileDb (200.0f) != 0.0f || w.display().profileDb (3000.0f) != 0.0f, "and the purple layer is there");
 

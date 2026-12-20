@@ -259,7 +259,7 @@ struct EqProfilePanel::Result : juce::Component
         {
             static const char* texts[] = { "Balanced: even from bottom to top", "Warm: full low mids, soft highs", "Bright Strum: open highs, lean lows", "Fingerstyle: clear single notes with body",
                                            "Folk: forward middle, gentle ends", "Pop Layer: leaves room for voice and band", "Solo: wide and full, for a guitar on its own", "Vintage: woody middle, rolled off ends" };
-            return hover >= 0 ? texts[hover] : juce::String();
+            return hover >= 0 ? texts[hover] : juce::String ("The sound the profile EQ brings your guitar to");
         }
         void mouseMove (const juce::MouseEvent& e) override { if (const int i = at (e.position); i != hover) { hover = i; repaint(); } }
         void mouseExit (const juce::MouseEvent&) override { hover = -1; repaint(); }
