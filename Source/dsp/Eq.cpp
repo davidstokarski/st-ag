@@ -225,6 +225,7 @@ struct Eq::Impl
     SpectralDynamics spectral;
     DelayLine dryDelay;
     bool fresh = true;                                  // after a reset everything starts at its settings instead of gliding there
+    bool prepared = false;
 
     void prepare (double sampleRate, bool withSpectral)
     {
@@ -242,6 +243,7 @@ struct Eq::Impl
         else              spectral.release();
         dryDelay.prepare (2, juce::jmax (1, spectral.latencySamples()));
         dryDelay.setDelay (spectral.latencySamples());
+        prepared = true;
         reset();
     }
 
@@ -264,6 +266,7 @@ struct Eq::Impl
 
     void process (float* const* x, int n, const EqParams& p, int alone, bool trigger) noexcept
     {
+        if (! prepared) return;
         const bool on = p.on && p.manualOn, withSpectral = spectral.isPrepared();
         std::array<bool, limits::numBands> awake {}, dynamic {};
         bool any = false, hear = false;

@@ -1142,3 +1142,29 @@ static test::Suite eqSuitePlaying ("eq: analysis of fingerpicking and a micropho
     test::check (largest (plain, loud) < 0.2f, "depends on the level");
     test::check (picking < 1.0f && strumming < 1.0f, "doesn't hear what the microphone does");
 });
+
+static test::Suite eqSuitePlugin ("eq: in the plug-in", []
+{
+    StAgProcessor p;
+    p.setPlayConfigDetails (2, 2, 48000.0, 512);
+    p.prepareToPlay (48000.0, 512);
+    test::designState (p);
+    auto& eq = p.getEngine().eq;
+    eq.profile.startAnalysis();
+    test::runGuitar (p, 60);
+    const float heard = eq.profile.progress();
+    test::check (eq.profile.isAnalysing() && heard > 0.03f && heard < 0.1f, "the analysis in the plug-in: " + juce::String (heard));
+    juce::AudioBuffer<float> b (2, 512);
+    juce::MidiBuffer midi;
+    float peak = 0.0f;
+    bool finite = true;
+    for (int k = 0; k < 40; ++k)
+    {
+        TestGuitar g;
+        g.render (b, 48000.0);
+        p.processBlock (b, midi);
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < 512; ++i) { finite = finite && std::isfinite (b.getSample (c, i)); peak = juce::jmax (peak, std::abs (b.getSample (c, i))); }
+    }
+    test::check (finite && peak > 0.01f && peak < 4.0f, "the design's sound: peak " + juce::String (peak));
+    test::check (std::abs (eq.dynamicDb (3)) < 5.01f && eq.detectorDb (3) > -100.0f, "the dynamic band of the design doesn't listen");
+});
