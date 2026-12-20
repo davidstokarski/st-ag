@@ -1,0 +1,51 @@
+# Builds, tests and packages the Windows VST3. Download: the run's "windows-vst3" artifact.
+# What it runs: st-shell/scripts/build-windows.ps1 (unit tests, editor snapshots, a DAW-style host test, pluginval).
+name: Windows
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  vst3:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: st-ag
+      - name: Find the matching st-shell branch
+        id: shell
+        shell: bash
+        env:
+          BRANCH: ${{ github.ref_name }}
+        # ST AG needs the shell's silk style. Until claude/silk-redesign is merged, that branch comes before main
+        # (remove it from the list then).
+        run: |
+          refs="claude/silk-redesign main"
+          if [ "$BRANCH" != "main" ]; then refs="$BRANCH $refs"; fi
+          for ref in $refs; do
+            if git ls-remote --exit-code --heads https://github.com/davidstokarski/st-shell.git "refs/heads/$ref" > /dev/null; then break; fi
+          done
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: davidstokarski/st-shell
+          ref: ${{ steps.shell.outputs.ref }}
+          path: st-shell
+      - name: Build, test and package
+        shell: pwsh
+        run: ./st-shell/scripts/build-windows.ps1 -Plugin st-ag -Tests StAgPluginTests
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-vst3
+          path: st-ag/dist/*.zip
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-results
+          path: st-ag/dist/test-results
