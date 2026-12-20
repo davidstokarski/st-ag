@@ -37,7 +37,7 @@ public:
     void process (float* const* x, const float* const* heard, int n) noexcept;
 
     std::array<BandMeter, limits::numBands> meters;
-    /** 0..1 of the band's range, per display frequency. */
+    /** 0..1 of the band's range, per display frequency: the most of what is between its neighbours, so no peak gets lost. */
     std::array<std::array<std::atomic<float>, kGrid>, limits::numBands> amount {};
 
 private:
@@ -63,7 +63,7 @@ private:
     std::array<std::vector<float>, 5> power, gainDb;            // per placement
     std::array<bool, 5> powerReady {};
     std::array<int, 5> firstGain {}, lastGain {};
-    std::array<int, kGrid> gridBin {};
+    std::array<std::pair<int, int>, kGrid> gridBins {};         // first and last bin around a display frequency
 
     void design (Band&) noexcept;
     const float* powerOf (Placement) noexcept;

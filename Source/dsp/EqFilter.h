@@ -307,7 +307,7 @@ private:
     int current = 0;
     double fade = 1.0, fadeStep = 0.001, fs = 48000.0;
 
-    static double smooth (double t) noexcept { return t * t * (3.0 - 2.0 * t); }
+    static double weight (double t) noexcept { t = juce::jlimit (0.0, 1.0, t); return t * t * (3.0 - 2.0 * t); }
 };
 
 } // namespace stag::eqdsp

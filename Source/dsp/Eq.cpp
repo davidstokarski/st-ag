@@ -74,7 +74,7 @@ namespace
             at = {};
             pos = quiet = 0;
             damped = 0.0f;
-            depth = boost = 0.0f;
+            depth = boost = entry = 0.0f;
             running = false;
         }
         bool isRunning() const noexcept { return running; }
@@ -88,8 +88,9 @@ namespace
                 const bool first = atOnce;
                 reset();
                 running = true;
+                entry = juce::jmin (1.0f, entry + step);            // the room fills up gently, or its echoes would start with a click
                 boost = adds ? 1.0f : 0.0f;
-                if (first) depth = goal;
+                if (first) { depth = goal; entry = 1.0f; }
             }
             quiet = active ? 0 : quiet + n;
             constexpr float direct = 0.6f, width = 0.42f, reflections = 0.6f, g = 0.5f;
@@ -97,11 +98,13 @@ namespace
             for (int i = 0; i < n; ++i)
             {
                 depth = depth < goal ? juce::jmin (goal, depth + step) : juce::jmax (goal, depth - step);
+                entry = juce::jmin (1.0f, entry + step);            // the room fills up gently, or its echoes would start with a click
                 boost = adds ? juce::jmin (1.0f, boost + 2.0f * step) : juce::jmax (0.0f, boost - 2.0f * step);
                 const float l = (float) change[i].l(), r = (float) change[i].r();
                 const float m = 0.5f * (l + r), s = 0.5f * (l - r);
 
-                damped += damping * (boost * m - damped);
+                const float into = boost * entry * m;
+                damped += damping * (into - damped);
                 buffer[pos] = damped;
                 float roomL = 0.0f, roomR = 0.0f;
                 for (const auto& t : taps)
@@ -112,7 +115,7 @@ namespace
                 }
                 pos = (pos + 1) & mask;
 
-                float x = boost * m;                    // a copy that has nothing in common with the middle, for the sides
+                float x = into;                         // a copy that has nothing in common with the middle, for the sides
                 for (size_t k = 0; k < 3; ++k)
                 {
                     float& cell = pass[k][(size_t) at[k]];
@@ -135,7 +138,7 @@ namespace
         std::array<std::vector<float>, 3> pass;
         std::array<int, 3> at {};
         int mask = 0, pos = 0, quiet = 0, tail = 1;
-        float damped = 0.0f, damping = 0.5f, depth = 0.0f, boost = 0.0f, step = 0.001f;
+        float damped = 0.0f, damping = 0.5f, depth = 0.0f, boost = 0.0f, entry = 0.0f, step = 0.001f;
         bool running = false;
     };
 
@@ -411,9 +414,12 @@ void Eq::process (float* const* x, int n, const EqParams& p) noexcept
         float* y[2] { x[0] + pos, x[1] + pos };
         for (auto* c : y)
         {
-            uint32_t most = 0;                          // infinity and everything that is not a number have the largest exponents
+            // Not a number, infinite or beyond +80 dBFS: none of that may get into a filter. (Their bits are the largest.)
+            constexpr float limit = 1.0e4f;
+            uint32_t most = 0;
             for (int i = 0; i < k; ++i) most = std::max (most, std::bit_cast<uint32_t> (c[i]) & 0x7fffffffu);
-            if (most >= 0x7f800000u) for (int i = 0; i < k; ++i) if (! std::isfinite (c[i])) c[i] = 0.0f;
+            if (most > std::bit_cast<uint32_t> (limit))
+                for (int i = 0; i < k; ++i) c[i] = std::isfinite (c[i]) ? juce::jlimit (-limit, limit, c[i]) : 0.0f;
         }
         profile.process (y, k, layer);
         impl->process (y, k, p, soloBand.load (std::memory_order_relaxed), soloTrigger.load (std::memory_order_relaxed));

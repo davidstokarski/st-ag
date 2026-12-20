@@ -69,7 +69,12 @@ void SpectralDynamics::prepare (double sampleRate)
         b.level.assign (size, -100.0f);
         b.dirty = true;
     }
-    for (int i = 0; i < kGrid; ++i) gridBin[(size_t) i] = juce::jlimit (0, bins - 1, juce::roundToInt (gridHz (i) * (double) stft.getFftSize() / fs));
+    auto binAt = [this] (int i) { return juce::jlimit (1, bins - 1, juce::roundToInt (gridHz (i) * (double) stft.getFftSize() / fs)); };
+    for (int i = 0; i < kGrid; ++i)
+    {
+        const int here = binAt (i);
+        gridBins[(size_t) i] = { juce::jmin (here, binAt (i - 1) + 1), juce::jmax (here, binAt (i + 1) - 1) };
+    }
     reset();
 }
 
@@ -267,8 +272,10 @@ void SpectralDynamics::frame() noexcept
         m.thresholdDb.store (threshold, std::memory_order_relaxed);
         for (int i = 0; i < kGrid; ++i)
         {
-            const int k = gridBin[(size_t) i];
-            amount[(size_t) index][(size_t) i].store (k >= b.first && k <= b.last ? amountFor (b.level[(size_t) k] - threshold) : 0.0f, std::memory_order_relaxed);
+            float top = -1.0e6f;
+            const int to = juce::jmin (gridBins[(size_t) i].second, b.last);
+            for (int k = juce::jmax (gridBins[(size_t) i].first, b.first); k <= to; ++k) top = juce::jmax (top, b.level[(size_t) k]);
+            amount[(size_t) index][(size_t) i].store (amountFor (top - threshold), std::memory_order_relaxed);
         }
     }
 

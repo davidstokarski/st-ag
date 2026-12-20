@@ -117,7 +117,7 @@ void FadingFilter::follow (const Want& w, double dynamic, int n, bool atOnce) no
     if (! isFading() && ! s->fits (w))
     {
         current ^= 1;
-        fade = 0.0;
+        fade = -0.4;                                    // it runs unheard for a moment first: what starting in the middle of a sound sets ringing dies away
         s = &slots[(size_t) current];
         s->start (w, dynamic, fs);
         return;
@@ -141,7 +141,7 @@ void FadingFilter::runChange (const Pair* x, Pair* change, int n) noexcept
         if (from >= 1.0) { for (int i = 0; i < n; ++i) change[i] = putBack (out[i] - in[i], s.place); continue; }
         for (int i = 0; i < n; ++i)
         {
-            const double m = smooth (juce::jmin (1.0, from + (i + 1) * fadeStep));
+            const double m = weight (from + (i + 1) * fadeStep);
             change[i] = change[i] + Pair::both (incoming ? m : 1.0 - m) * putBack (out[i] - in[i], s.place);
         }
     }
@@ -168,7 +168,7 @@ void FadingFilter::runListen (const Pair* source, Pair* x, int n) noexcept
         else std::copy_n (x, n, out);
         for (int i = 0; i < n; ++i)
         {
-            const double m = from >= 1.0 ? 1.0 : smooth (juce::jmin (1.0, from + (i + 1) * fadeStep));
+            const double m = from >= 1.0 ? 1.0 : weight (from + (i + 1) * fadeStep);
             sum[i] = sum[i] + Pair::both (incoming ? m : 1.0 - m) * out[i];
         }
     }
