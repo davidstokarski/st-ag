@@ -173,7 +173,13 @@ void EqManualPanel::update (double dt)
     const float has = smoothstep (gains.current), works = has * (0.5f + 0.5f * moving.current);
     auto fade = [] (juce::Component& x, float alpha, bool usable)
     {
-        if (std::abs (x.getAlpha() - alpha) > 0.004f) x.setAlpha (alpha);
+        // dimmed controls draw themselves fainter; only the gain and the slope dial, which cross over, take a layer while they do
+        auto* shaded = dynamic_cast<EqShade*> (&x);
+        if (shaded != nullptr && dynamic_cast<EqGainDial*> (&x) == nullptr && dynamic_cast<EqSlopeDial*> (&x) == nullptr)
+        {
+            if (std::abs (shaded->shade - alpha) > 0.004f) { shaded->shade = alpha; x.repaint(); }
+        }
+        else if (std::abs (x.getAlpha() - alpha) > 0.004f) x.setAlpha (alpha);
         x.setVisible (alpha > 0.004f);
         bool self = true, children = true;
         x.getInterceptsMouseClicks (self, children);

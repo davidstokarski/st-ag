@@ -185,14 +185,15 @@ bool EqDisplay::updateCurves (double dt)
                 float most = 0.0f;
                 for (size_t k = 0; k < n; ++k)
                 {
-                    const float step2 = (engine.spectralDb (i, hz[k]) - band.spectral[k]) * glide;
-                    band.spectral[k] += step2;
-                    most = juce::jmax (most, std::abs (step2));
+                    const float move = (engine.spectralDb (i, hz[k]) - band.spectral[k]) * glide;
+                    band.spectral[k] += move;
+                    most = juce::jmax (most, std::abs (move));
                 }
                 if (fresh || most > 0.004f)
                 {
                     band.live.resize (n);
-                    for (size_t k = 0; k < n; ++k) band.live[k] = Eq::bandDb (p, eq.scale, band.spectral[k], rate, hz[k]);
+                    // each frequency moves by its own share of the way to the end of the range
+                    for (size_t k = 0; k < n; ++k) band.live[k] = band.still[k] + (band.far[k] - band.still[k]) * juce::jlimit (0.0f, 1.0f, band.spectral[k] / p.dynRange);
                     changed = true;
                 }
             }

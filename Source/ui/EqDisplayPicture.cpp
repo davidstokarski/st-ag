@@ -82,7 +82,9 @@ bool EqDisplay::updateEffect (double dt)
         history.update();
         const double was = scroll.getPosition();
         scroll.update (dt, history.end(), history.getFrameRate());
-        return moves || std::abs (scroll.getPosition() - was) > 1.0e-6 || true;
+        const float threshold = Compress::thresholdDb (settings.comp);
+        moves = moves || ! juce::exactlyEqual (std::exchange (effectMarks[0], threshold), threshold);
+        return moves || std::abs (scroll.getPosition() - was) > 1.0e-6;
     }
     if (hasGainCurve (effect))
     {
@@ -99,7 +101,18 @@ bool EqDisplay::updateEffect (double dt)
         }
         moves = moves || most > 0.003f;
     }
-    return true;                                         // settings like its range: cheap to draw, and the spectrum moves anyway
+    if (effect == ModuleId::deNoise)
+    {
+        const float known = engine.noise.noiseFloorDb();
+        const float was = noiseFloor;
+        noiseFloor = known <= -119.0f || was <= -119.0f ? known : was + (known - was) * (1.0f - std::exp (-6.0f * (float) dt));
+        moves = moves || std::abs (noiseFloor - was) > 0.01f;
+    }
+    const auto edges = edgesOf (settings, effect);
+    const bool boom = effect == ModuleId::body && settings.body.boom > 0.001f;
+    const std::array<float, 4> marks { edges.low, edges.high, boom ? engine.body.boomHz.load() : 0.0f, boom ? engine.body.boomDb.load() : 0.0f };
+    if (marks != effectMarks) { effectMarks = marks; moves = true; }
+    return moves;
 }
 
 //==============================================================================
@@ -373,9 +386,18 @@ void EqDisplay::renderEffect()
     if (hasGainCurve (effect)) renderGain (effectDb, strength);
     if (effect == ModuleId::deNoise)
     {
-        // what has been learned as noise, at its level in the spectrum
-        const float floorDb = proc.getEngine().noise.noiseFloorDb();
-        if (floorDb <= -119.0f) return;
+        // the level of the learned noise, on the scale of the spectrum
+        if (noiseFloor <= -119.0f) return;
+        const auto n = (size_t) raster.size();
+        a.assign (n, noiseY());
+        raster.body (a, bottomLine, st::Theme::get().spectrum, 0.16f * strength, noiseY(), 0.0f, (float) freeHeight + 2.0f, everywhere);
+        b.resize (n);
+        for (size_t i = 0; i < n; ++i)
+        {
+            const float x = raster.xAt ((int) i), phase = std::fmod (x, 4.95f);
+            b[i] = clamp01 ((1.05f - std::abs (phase - 2.475f)) / raster.pixel() + 0.5f) * clamp01 ((x - 8.0f) / 20.0f) * clamp01 (((float) getWidth() - 8.0f - x) / 20.0f);
+        }
+        raster.line (a, 1.2f, lighter (style::liveColour(), 0.2f), 0.9f * strength, b);
     }
 }
 
@@ -400,6 +422,12 @@ void EqDisplay::paintEffectMarks (juce::Graphics& g)
     name (edges.low, edges.lowName, true);
     name (edges.high, edges.highName, false);
 
+    if (effect == ModuleId::deNoise && noiseFloor > -119.0f)
+    {
+        const auto words = "Noise  " + juce::String::charToString ((juce::juce_wchar) 0x2212) + juce::String (juce::roundToInt (-noiseFloor)) + " dB";
+        g.setColour (lighter (style::liveColour(), 0.25f).withAlpha (in * (0.4f + 0.6f * effectOn.current)));
+        g.drawText (words, juce::Rectangle<float> (14.0f, noiseY() - 17.0f, 120.0f, 14.0f), juce::Justification::centredLeft, false);
+    }
     if (effect == ModuleId::body)
     {
         const auto& body = proc.getEngine().body;

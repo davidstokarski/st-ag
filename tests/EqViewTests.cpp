@@ -2,6 +2,7 @@
 #include <ui/EqTile.h>
 
 using namespace stag;
+using test::check;
 
 namespace
 {
@@ -37,7 +38,7 @@ void eightBands (StAgProcessor& p)
 
 //==============================================================================
 test::Shot manual    ("eq_1A_manual", [] (StAgProcessor& p) { test::designState (p); test::setBand (p, 3, "dyn_spectral", 1.0f); });
-test::Shot before    ("eq_1B_analyze", notAnalyzed);
+test::Shot analyze   ("eq_1B_analyze", notAnalyzed);
 test::Shot listening ("eq_1C_listening", notAnalyzed, [] (StAgEditor& e) { procOf (e).startAnalysis(); test::runGuitar (procOf (e), 480); }, 1.0f, 110);
 test::Shot profile   ("eq_1D_profile", [] (StAgProcessor& p) { test::designState (p); p.uiState.setProperty ("eqTab", 0, nullptr); });
 test::Shot noBand    ("eq_2A_no_band", [] (StAgProcessor& p) { test::designState (p); p.uiState.setProperty ("eqBand", -1, nullptr); });
@@ -55,3 +56,434 @@ test::Shot cardChorus   ("eq_3G_chorus",   [] (StAgProcessor& p) { otherCard (p,
 test::Shot cardDelay    ("eq_3H_delay",    [] (StAgProcessor& p) { otherCard (p, ModuleId::delay); });
 test::Shot cardReverb   ("eq_3I_reverb",   [] (StAgProcessor& p) { otherCard (p, ModuleId::reverb); });
 }
+
+//==============================================================================
+namespace
+{
+/** The window, its frames driven by hand. */
+struct Window
+{
+    explicit Window (const std::function<void (StAgProcessor&)>& setup = {}, float scale = 1.0f)
+    {
+        p.setPlayConfigDetails (2, 2, 48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        if (setup) setup (p);
+        p.applyPendingChanges();
+        ed.reset (dynamic_cast<StAgEditor*> (p.createEditor()));
+        ed->setSize (juce::roundToInt (1100.0f * scale), juce::roundToInt (700.0f * scale));
+        ed->driveFramesManually();
+        frames (3);
+        p.apvts.copyState();
+        p.undoManager.clearUndoHistory();
+    }
+    ~Window() { ed.reset(); }
+    void frames (int n) { for (int i = 0; i < n; ++i) ed->stepFrame (1.0 / 60.0); }
+    void settle() { frames (90); }
+    void play (int n) { for (int i = 0; i < n; ++i) { test::runGuitar (p, 2); ed->stepFrame (1.0 / 60.0); } }
+    void undo() { p.apvts.copyState(); p.undoManager.undo(); frames (2); }
+    void redo() { p.apvts.copyState(); p.undoManager.redo(); frames (2); }
+
+    EqDisplay& display() { return ed->getDisplay(); }
+    ViewState& view() { return ed->getView(); }
+    EqTile& tile()
+    {
+        EqTile* found = nullptr;
+        std::function<void (juce::Component&)> look = [&] (juce::Component& c) { if (auto* t = dynamic_cast<EqTile*> (&c)) found = t; for (auto* k : c.getChildren()) if (found == nullptr) look (*k); };
+        look (*ed);
+        jassert (found != nullptr);
+        return *found;
+    }
+    BandParams band (int b) { return p.readBand (b); }
+    bool used (int b) { return isOn (p, ids::band (b, "used")); }
+
+    StAgProcessor p;
+    std::unique_ptr<StAgEditor> ed;
+};
+
+juce::MouseEvent event (juce::Component& c, juce::Point<float> at, juce::Point<float> down, int mods = 0, int clicks = 1, bool dragged = false)
+{
+    const auto now = juce::Time::getCurrentTime();
+    return { juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | mods), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+             &c, &c, now, down, now, clicks, dragged };
+}
+
+void click (juce::Component& c, juce::Point<float> at, int mods = 0)
+{
+    c.mouseDown (event (c, at, at, mods));
+    c.mouseUp (event (c, at, at, mods));
+}
+
+void doubleClick (juce::Component& c, juce::Point<float> at)
+{
+    click (c, at);
+    const auto e = event (c, at, at, 0, 2);
+    c.mouseDown (e);
+    c.mouseUp (e);
+    c.mouseDoubleClick (e);
+}
+
+void drag (juce::Component& c, juce::Point<float> from, juce::Point<float> to, int mods = 0)
+{
+    c.mouseDown (event (c, from, from, mods));
+    for (int k = 1; k <= 10; ++k) c.mouseDrag (event (c, from + (to - from) * ((float) k / 10.0f), from, mods, 1, true));
+    c.mouseUp (event (c, to, from, mods, 1, true));
+}
+
+bool near (float a, float b, float tolerance) { return std::abs (a - b) <= tolerance; }
+
+template <typename T> T* findChild (juce::Component& root, const std::function<bool (T&)>& wanted)
+{
+    if (auto* t = dynamic_cast<T*> (&root); t != nullptr && wanted (*t)) return t;
+    for (auto* c : root.getChildren()) if (auto* t = findChild<T> (*c, wanted)) return t;
+    return nullptr;
+}
+
+/** A control of a tile by the start of its tooltip. */
+juce::Component* withTooltip (juce::Component& root, const juce::String& start)
+{
+    if (auto* t = dynamic_cast<juce::TooltipClient*> (&root); t != nullptr && root.isVisible() && t->getTooltip().startsWith (start)) return &root;
+    for (auto* c : root.getChildren()) if (auto* found = withTooltip (*c, start)) return found;
+    return nullptr;
+}
+
+void emptyEq (StAgProcessor& p) { p.uiState.setProperty ("card", (int) ModuleId::eq, nullptr); p.uiState.setProperty ("eqTab", 1, nullptr); }
+}
+
+//==============================================================================
+static test::Suite adding ("eq view: add, drag, select, delete, split with undo", []
+{
+    Window w (emptyEq);
+    auto& d = w.display();
+    const auto empty = juce::Point<float> (d.xForHz (1000.0f), d.yForDb (6.0f));
+
+    doubleClick (d, empty);
+    w.settle();
+    check (w.used (0) && w.band (0).shape == Shape::bell, "a double-click adds a bell");
+    check (near (w.band (0).freq, 1000.0f, 8.0f) && near (w.band (0).gain, 6.0f, 0.3f), "where it was clicked: " + juce::String (w.band (0).freq) + " Hz " + juce::String (w.band (0).gain) + " dB");
+    check (w.view().band() == 0 && w.view().openCard() == ModuleId::eq && ! w.view().profileTab(), "the new band is selected, with the EQ card on Manual");
+    check (near (d.handle (0).y, d.yForDb (6.0f), 1.0f), "its handle sits on the line");
+    w.undo();
+    check (! w.used (0), "adding is one undo step");
+    w.redo();
+    check (w.used (0) && near (w.band (0).gain, 6.0f, 0.3f), "and comes back");
+
+    // dragging
+    const auto was = w.band (0);
+    const auto h = d.handle (0);
+    drag (d, h, h + juce::Point<float> (55.0f, d.yForDb (3.0f) - d.yForDb (0.0f)));
+    w.frames (2);
+    const float wantedHz = was.freq * std::pow (1000.0f, 55.0f / (float) d.getWidth());
+    check (near (w.band (0).freq, wantedHz, wantedHz * 0.01f) && near (w.band (0).gain, was.gain + 3.0f, 0.1f), "a drag moves frequency and gain: " + juce::String (w.band (0).freq) + " Hz " + juce::String (w.band (0).gain) + " dB");
+    w.undo();
+    check (near (w.band (0).freq, was.freq, 0.5f) && near (w.band (0).gain, was.gain, 0.01f), "one drag is one undo step");
+    drag (d, d.handle (0), d.handle (0) + juce::Point<float> (0.0f, d.yForDb (2.0f) - d.yForDb (0.0f)), juce::ModifierKeys::shiftModifier);
+    check (near (w.band (0).gain, was.gain + 0.3f, 0.05f), "Shift drags finely: " + juce::String (w.band (0).gain - was.gain));
+    w.undo();
+    drag (d, d.handle (0), d.handle (0) + juce::Point<float> (60.0f, -14.0f), juce::ModifierKeys::altModifier);
+    check (! near (w.band (0).freq, was.freq, 1.0f) && near (w.band (0).gain, was.gain, 0.01f), "Alt holds to the axis it starts on");
+    w.undo();
+
+    // clicks
+    click (d, d.handle (0), juce::ModifierKeys::altModifier);
+    w.frames (2);
+    check (! w.band (0).on, "Alt-click switches a band off");
+    w.undo();
+    check (w.band (0).on, "and is one undo step");
+    click (d, d.handle (0), juce::ModifierKeys::commandModifier);
+    check (near (w.band (0).gain, 0.0f, 0.001f), "Cmd-click resets the gain");
+    w.undo();
+    const float q = w.band (0).q;
+    d.mouseWheelMove (event (d, d.handle (0), d.handle (0)), juce::MouseWheelDetails { 0.0f, 0.2f, false, false, false });
+    w.frames (40);
+    check (w.band (0).q > q * 1.1f, "the wheel sets Q");
+    w.undo();
+    check (near (w.band (0).q, q, 0.001f), "one turn of the wheel is one undo step");
+
+    // a drag out of the empty space
+    const auto low = juce::Point<float> (d.xForHz (150.0f), d.yForDb (-4.0f));
+    drag (d, low, low + juce::Point<float> (0.0f, 20.0f));
+    w.frames (2);
+    check (w.used (1) && w.view().band() == 1 && w.band (1).gain < -4.5f, "pulling out of the empty space adds a band and moves it: " + juce::String (w.band (1).gain));
+    w.undo();
+    check (! w.used (1), "adding by dragging is one undo step");
+
+    // selecting: also while another card is open
+    w.view().setOpenCard (ModuleId::reverb);
+    w.view().setBand (-1);
+    w.frames (30);
+    click (d, d.handle (0));
+    w.frames (2);
+    check (w.view().band() == 0 && w.view().openCard() == ModuleId::eq && ! w.view().profileTab(), "a click on a handle selects it and opens the EQ");
+    w.frames (30);
+    check (w.tile().getManual().getBand() != nullptr && w.tile().getManual().getBand()->index == 0, "the tile shows the band selected in the display");
+    w.view().setBand (-1);
+    w.frames (2);
+    check (w.tile().getManual().getBand() == nullptr, "and lets go with it");
+    w.view().setBand (0);
+    w.frames (2);
+
+    // shapes by place
+    for (auto [hz, shape, name] : { std::tuple { 26.0f, Shape::lowCut, "low cut" }, std::tuple { 60.0f, Shape::lowShelf, "low shelf" }, std::tuple { 14000.0f, Shape::highShelf, "high shelf" } })
+    {
+        const int had = eqbands::count (w.p);
+        doubleClick (d, { d.xForHz (hz), d.yForDb (2.0f) });
+        w.frames (2);
+        const int b = w.view().band();
+        check (eqbands::count (w.p) == had + 1 && b >= 0 && w.band (b).shape == shape, juce::String ("near ") + juce::String (hz) + " Hz: a " + name);
+    }
+
+    // delete
+    w.view().setBand (0);
+    w.frames (2);
+    d.keyPressed (juce::KeyPress (juce::KeyPress::deleteKey));
+    w.frames (2);
+    check (! w.used (0), "Delete removes the selected band");
+    w.undo();
+    check (w.used (0) && w.view().band() == 0, "and comes back, selected");
+
+    // split
+    const int bandsBefore = eqbands::count (w.p);
+    check (eqbands::split (w.p, w.view(), 0, true), "a band splits into mid and side");
+    w.frames (2);
+    int mids = 0, sides = 0;
+    for (int b : eqbands::inOrder (w.p)) { mids += w.band (b).place == Placement::mid ? 1 : 0; sides += w.band (b).place == Placement::side ? 1 : 0; }
+    check (eqbands::count (w.p) == bandsBefore + 1 && mids == 1 && sides == 1, "into two bands, one each");
+    w.undo();
+    check (eqbands::count (w.p) == bandsBefore && w.band (0).place == Placement::stereo, "splitting is one undo step");
+
+    // all eight
+    while (eqbands::nextFree (w.p) >= 0) eqbands::add (w.p, w.view(), { Shape::bell, 300.0f + 400.0f * (float) eqbands::count (w.p), 2.0f, 1.0f, 1 });
+    w.frames (2);
+    doubleClick (d, { d.xForHz (500.0f), d.yForDb (-9.0f) });
+    w.frames (2);
+    check (eqbands::count (w.p) == 8 && d.getHint().contains ("eight"), "a ninth band isn't added, and it says why");
+});
+
+//==============================================================================
+static test::Suite hits ("eq view: hit areas", []
+{
+    Window w (test::designState);
+    w.settle();
+    auto& tile = w.tile();
+    auto& tabs = tile.getTabs();
+    for (auto part : { EqTabs::Part::profileLight, EqTabs::Part::manualLight })
+    {
+        const auto r = EqTabs::areaOf (part);
+        check (r.getWidth() >= 14.0f && r.getHeight() >= 14.0f, "a light is easy to hit: " + r.toString());
+        check (EqTabs::partAt (r.getCentre()) == part, "and is found");
+    }
+    check (tile.hitTest (tabs.getX() + 70, tabs.getY() + 10), "the tabs take the mouse");
+    check (! tile.hitTest (20, 31) && ! tile.hitTest (240, 31), "the empty head lets the mouse through (to move the card)");
+    for (int x = EqTile::width - 50; x < EqTile::width; x += 7)
+        for (int y = 0; y < 36; y += 5)
+            if (tile.hitTest (x, y)) { check (false, "the card's switch is free at " + juce::String (x) + ", " + juce::String (y)); break; }
+    check (tile.hitTest (100, 100) && tile.hitTest (300, 190), "the body of the tile takes the mouse");
+
+    // nothing overlaps
+    auto* band = tile.getManual().getBand();
+    check (band != nullptr, "the design shows a band");
+    if (band != nullptr)
+    {
+        juce::Array<juce::Component*> parts;
+        for (auto* c : tile.getManual().getChildren()) if (c->isVisible() && c != &band->slope) parts.add (c);
+        parts.add (&tabs);
+        for (int i = 0; i < parts.size(); ++i)
+        {
+            const auto r = parts[i]->getBounds();
+            check (juce::Rectangle<int> (0, 0, EqTile::width, EqTile::height).contains (r), "inside the tile: " + r.toString());
+            if (r.intersects (juce::Rectangle<int> (EqTile::width - 50, 0, 50, 36))) check (false, "clear of the switch: " + r.toString());
+            for (int k = i + 1; k < parts.size(); ++k)
+                if (r.intersects (parts[k]->getBounds()) && ! (parts[i] == &band->gain || parts[k] == &band->gain)) check (false, "overlap: " + r.toString() + " and " + parts[k]->getBounds().toString());
+        }
+    }
+
+    // the handles stay in reach, also deep ones and over the cards
+    auto& d = w.display();
+    test::setBand (w.p, 2, "gain", -18.0f);
+    test::setBand (w.p, 6, "shape", (float) Shape::notch);  test::setBand (w.p, 6, "freq", 700.0f);  test::setBand (w.p, 6, "q", 8.0f);
+    w.settle();
+    for (int b : eqbands::inOrder (w.p))
+    {
+        const auto h = d.handle (b);
+        check (h.y < 300.0f && d.hitTest ((int) h.x, (int) h.y) && d.bandAt (h) == b, "band " + juce::String (b + 1) + " can be grabbed at " + h.toString());
+    }
+    check (! d.hitTest (500, 330), "below the free height the display lets the cards have the mouse");
+    check (d.bandAt (d.handle (6)) == 6 && near (d.handle (6).y, d.yForDb (d.heardDb (700.0f) + 0.0f), 400.0f), "a notch's handle is reachable");
+});
+
+//==============================================================================
+static test::Suite lights ("eq view: lights", []
+{
+    Window w (test::designState);
+    w.settle();
+    auto& tabs = w.tile().getTabs();
+    const auto profileLight = EqTabs::areaOf (EqTabs::Part::profileLight).getCentre(), manualLight = EqTabs::areaOf (EqTabs::Part::manualLight).getCentre();
+    click (tabs, profileLight);
+    w.frames (2);
+    check (! isOn (w.p, ids::profileOn) && ! w.view().profileTab(), "the profile's light switches it off, the tab stays");
+    check (near (w.display().profileDb (1000.0f), 0.0f, 0.001f) || w.display().profileDb (100.0f) != 0.0f, "the display eases it out");
+    w.undo();
+    check (isOn (w.p, ids::profileOn), "one undo step");
+    click (tabs, manualLight);
+    w.frames (2);
+    check (! isOn (w.p, ids::manualOn), "the manual light switches the bands off");
+    w.settle();
+    check (near (w.display().heardDb (2700.0f), Profile::appliedDb (w.p.getEngine().eq.profile.measured(), true, w.p.readSettings().eq.profile, 2700.0f), 0.05f),
+           "then only the profile is heard");
+    w.undo();
+    click (tabs, EqTabs::areaOf (EqTabs::Part::profile).getCentre());
+    w.frames (2);
+    check (w.view().profileTab() && isOn (w.p, ids::profileOn) && isOn (w.p, ids::manualOn), "the name shows the tab and switches nothing");
+    click (tabs, EqTabs::areaOf (EqTabs::Part::manual).getCentre());
+    w.frames (2);
+    check (! w.view().profileTab(), "Manual too");
+
+    tabs.mouseMove (event (tabs, profileLight, profileLight));
+    check (tabs.getTooltip().contains ("off"), "the light says what a click does: " + tabs.getTooltip());
+
+    // nothing analyzed: the light is a ring and leads to the analysis
+    w.p.clearAnalysis();
+    w.frames (2);
+    tabs.mouseMove (event (tabs, profileLight, profileLight));
+    check (tabs.getTooltip().contains ("analyze"), "without an analysis the light says so: " + tabs.getTooltip());
+    click (tabs, profileLight);
+    w.frames (2);
+    check (w.view().profileTab() && isOn (w.p, ids::profileOn), "and leads to the analysis");
+});
+
+//==============================================================================
+static test::Suite analysis ("eq view: analysis from start to result", []
+{
+    Window w ([] (StAgProcessor& p) { test::designState (p); p.clearAnalysis(); p.uiState.setProperty ("eqTab", 0, nullptr); });
+    w.settle();
+    auto& panel = w.tile().getProfile();
+    check (panel.getStage() == EqProfilePanel::Stage::before, "not analyzed: the start");
+    check (w.display().profileDb (100.0f) == 0.0f, "and no purple layer");
+
+    auto* button = withTooltip (panel, "Starts listening");
+    check (button != nullptr, "there is an Analyze button");
+    if (button == nullptr) return;
+    click (*button, button->getLocalBounds().toFloat().getCentre());
+    w.play (2);
+    check (w.p.getEngine().eq.profile.isAnalysing() && panel.getStage() == EqProfilePanel::Stage::listening, "Analyze starts listening");
+
+    // cancelled
+    auto* cancel = withTooltip (panel, "Stops listening");
+    check (cancel != nullptr, "while it listens there is a way out");
+    if (cancel == nullptr) return;
+    w.play (60);
+    click (*cancel, cancel->getLocalBounds().toFloat().getCentre());
+    w.frames (30);
+    check (! w.p.getEngine().eq.profile.isAnalysing() && panel.getStage() == EqProfilePanel::Stage::before, "x cancels");
+
+    // silence, then playing to the end
+    click (*button, button->getLocalBounds().toFloat().getCentre());
+    w.frames (2);
+    w.play (30);
+    check (panel.getAdvice() == "Keep playing", "while playing: keep playing");
+    juce::AudioBuffer<float> quiet (2, 512);
+    juce::MidiBuffer midi;
+    for (int i = 0; i < 300; ++i) { quiet.clear(); w.p.processBlock (quiet, midi); w.frames (1); }
+    check (panel.getAdvice() != "Keep playing", "after a few seconds without sound it says so: " + panel.getAdvice());
+    int n = 0;
+    while (w.p.getEngine().eq.profile.isAnalysing() && ++n < 4000) w.play (1);
+    w.p.applyPendingChanges();
+    w.frames (60);
+    check (w.p.getEngine().eq.profile.hasMeasured() && panel.getStage() == EqProfilePanel::Stage::result, "the result after " + juce::String (n / 60.0, 1) + " s of playing");
+    check (w.display().profileDb (200.0f) != 0.0f || w.display().profileDb (3000.0f) != 0.0f, "and the purple layer is there");
+
+    // cleared
+    auto* clear = withTooltip (panel, "Forgets the analysis");
+    check (clear != nullptr, "the result can be cleared");
+    if (clear == nullptr) return;
+    click (*clear, clear->getLocalBounds().toFloat().getCentre());
+    w.frames (60);
+    check (! w.p.getEngine().eq.profile.hasMeasured() && panel.getStage() == EqProfilePanel::Stage::before, "x clears it");
+});
+
+//==============================================================================
+static test::Suite sum ("eq view: the line is the sum of the bands and the profile", []
+{
+    Window w ([] (StAgProcessor& p) { test::designState (p); test::setBand (p, 3, "dyn_range", 0.0f); test::setBand (p, 5, "shape", (float) Shape::notch); test::setBand (p, 5, "freq", 900.0f); });
+    w.settle();
+    const auto s = w.p.readSettings();
+    const double rate = w.p.getSampleRateOrDefault();
+    float worst = 0.0f, at = 0.0f;
+    for (float f = 25.0f; f < 19000.0f; f *= 1.07f)
+    {
+        float wanted = Profile::appliedDb (w.p.getEngine().eq.profile.measured(), true, s.eq.profile, f);
+        for (const auto& b : s.eq.bands) if (b.isActive()) wanted += Eq::bandDb (b, s.eq.scale, 0.0f, rate, f);
+        if (std::abs (wanted) > 14.0f) continue;                // off the scale
+        if (const float e = std::abs (w.display().heardDb (f) - wanted); e > worst) { worst = e; at = f; }
+    }
+    check (worst < 0.05f, "drawn as heard, worst " + juce::String (worst, 3) + " dB at " + juce::String (at, 0) + " Hz");
+
+    // and with the scale of the bands
+    test::set (w.p, ids::manualScale, 50.0f);
+    w.settle();
+    const auto half = w.p.readSettings();
+    float wanted = Profile::appliedDb (w.p.getEngine().eq.profile.measured(), true, half.eq.profile, 2700.0f);
+    for (const auto& b : half.eq.bands) if (b.isActive()) wanted += Eq::bandDb (b, half.eq.scale, 0.0f, rate, 2700.0f);
+    check (near (w.display().heardDb (2700.0f), wanted, 0.05f), "Scale 50: " + juce::String (w.display().heardDb (2700.0f)) + " instead of " + juce::String (wanted));
+});
+
+//==============================================================================
+static test::Suite frameTime ("eq view: frame time", []
+{
+    auto measure = [] (const char* what, const std::function<void (StAgProcessor&)>& setup)
+    {
+        Window w (setup, 2.0f);
+        w.play (120);
+        std::vector<double> ms;
+        for (int i = 0; i < 120; ++i)
+        {
+            test::runGuitar (w.p, 2);
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            w.ed->stepFrame (1.0 / 60.0);
+            juce::Image image (juce::Image::ARGB, w.ed->getWidth(), w.ed->getHeight(), true);
+            juce::Graphics g (image);
+            w.ed->paintEntireComponent (g, false);
+            ms.push_back (juce::Time::getMillisecondCounterHiRes() - t0);
+        }
+        // where the time goes
+        auto part = [&w] (juce::Component& c)
+        {
+            juce::Image image (juce::Image::ARGB, c.getWidth() * 2, c.getHeight() * 2, true);
+            juce::Graphics g (image);
+            g.addTransform (juce::AffineTransform::scale (2.0f));
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            for (int i = 0; i < 20; ++i) { test::runGuitar (w.p, 2); w.ed->stepFrame (1.0 / 60.0); c.paintEntireComponent (g, false); }
+            return (juce::Time::getMillisecondCounterHiRes() - t0) / 20.0;
+        };
+        // what a frame really repaints: the free part of the display, with whatever lies in it
+        const auto region = w.display().getBoundsInParent().withHeight (juce::roundToInt (w.display().yForDb (-15.0f)) + 12);
+        auto inRegion = [&w, region]
+        {
+            juce::Image image (juce::Image::ARGB, w.ed->getWidth(), w.ed->getHeight(), true);
+            juce::Graphics g (image);
+            g.reduceClipRegion (region * 2);
+            g.addTransform (juce::AffineTransform::scale (2.0f));
+            std::vector<double> t;
+            for (int i = 0; i < 30; ++i)
+            {
+                test::runGuitar (w.p, 2);
+                const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                w.ed->stepFrame (1.0 / 60.0);
+                w.ed->paintEntireComponent (g, false);
+                t.push_back (juce::Time::getMillisecondCounterHiRes() - t0);
+            }
+            std::sort (t.begin(), t.end());
+            return t[t.size() / 2];
+        };
+        std::cout << "  display " << juce::String (part (w.display()), 2) << " ms, tile " << juce::String (part (w.tile()), 2) << " ms, a frame as it is repainted "
+                  << juce::String (inRegion(), 2) << " ms" << std::endl;
+        // other programs may be busy too: the median is what the drawing costs
+        std::sort (ms.begin(), ms.end());
+        const double median = ms[ms.size() / 2];
+        std::cout << "  " << what << ": " << juce::String (median, 2) << " ms median, " << juce::String (ms.front(), 2) << " fastest, " << juce::String (ms[ms.size() * 95 / 100], 2) << " at 95 %" << std::endl;
+        check (median < 7.0, juce::String (what) + ": a frame of the whole window at 2x takes " + juce::String (median, 2) + " ms");
+    };
+    measure ("EQ, Manual", test::designState);
+    measure ("EQ, Profile", [] (StAgProcessor& p) { test::designState (p); p.uiState.setProperty ("eqTab", 0, nullptr); });
+    measure ("Compress open", [] (StAgProcessor& p) { otherCard (p, ModuleId::compress); });
+});

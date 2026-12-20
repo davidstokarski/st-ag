@@ -496,12 +496,12 @@ void EqDial::paint (juce::Graphics& g)
     const auto c = getDialBounds().getCentre();
     paintFace (g, radius, hot);
     const float at = radius - 4.3f, angle = end * (2.0f * normValue - 1.0f);
-    g.setColour (purple (hot ? 0.3f : 0.1f));
+    g.setColour (purple (hot ? 0.3f : 0.1f).withMultipliedAlpha (shade));
     if (normValue < 0.004f) g.fillEllipse (juce::Rectangle<float> (2.6f, 2.6f).withCentre (c.getPointOnCircumference (at, -end)));
     else arc (g, at, -end, angle, 2.1f);
     if (valueEntry.isOpen()) return;
     const float plain = param.convertFrom0to1 (normValue);
-    drawCentred (g, text ? text (plain) : param.getCurrentValueAsText(), c, textHeight, t.text, 2.0f * (at - 3.2f));
+    drawCentred (g, text ? text (plain) : param.getCurrentValueAsText(), c, textHeight, t.text.withMultipliedAlpha (0.25f + 0.75f * shade), 2.0f * (at - 3.2f));
 }
 
 void EqDial::mouseDown (const juce::MouseEvent& e)
@@ -716,18 +716,18 @@ void EqThreshold::paint (juce::Graphics& g)
     const bool hot = isMouseOver() || dragging;
     const float x = (float) getWidth() * 0.5f;
     const auto track = juce::Rectangle<float> (5.4f, (float) getHeight() - 4.0f).withCentre ({ x, (float) getHeight() * 0.5f });
-    g.setColour (juce::Colour (0xff050507).withAlpha (0.85f));
+    g.setColour (juce::Colour (0xff050507).withAlpha (0.85f * (0.5f + 0.5f * shade)));
     g.fillRoundedRectangle (track, 2.7f);
     if (const float y = yFor (level); level > -79.0f && y < track.getBottom() - 1.0f)
     {
         const auto fill = track.withTop (juce::jmin (y, track.getBottom() - 5.4f));
-        g.setGradientFill (juce::ColourGradient (t.spectrum.withAlpha (0.92f), 0.0f, fill.getY(), t.spectrum.withAlpha (0.3f), 0.0f, track.getBottom(), false));
+        g.setGradientFill (juce::ColourGradient (t.spectrum.withAlpha (0.92f * shade), 0.0f, fill.getY(), t.spectrum.withAlpha (0.3f * shade), 0.0f, track.getBottom(), false));
         g.fillRoundedRectangle (fill, 2.7f);
     }
     const auto handle = juce::Rectangle<float> (14.2f, 6.2f).withCentre ({ x, handleY() });
-    g.setColour (st::Theme::get().bg1.interpolatedWith (style::liveColour(), hot ? 0.4f : 0.22f));
+    g.setColour (st::Theme::get().bg1.interpolatedWith (style::liveColour(), (hot ? 0.4f : 0.22f) * shade));
     g.fillRoundedRectangle (handle, 3.1f);
-    g.setColour (purple (hot ? 0.65f : 0.35f));
+    g.setColour (purple (hot ? 0.65f : 0.35f).withMultipliedAlpha (shade));
     g.drawRoundedRectangle (handle.reduced (0.55f), 2.55f, 1.1f);
 }
 
@@ -847,7 +847,7 @@ void EqButton::paint (juce::Graphics& g)
     const auto& t = st::Theme::get();
     const bool hot = isMouseOver();
     const auto quiet = hot ? t.text : t.textDim, on = purple (hot ? 0.45f : 0.12f);
-    paintGlyph (g, glyph, getLocalBounds().toFloat().getCentre(), quiet.interpolatedWith (on, lit.current));
+    paintGlyph (g, glyph, getLocalBounds().toFloat().getCentre(), quiet.interpolatedWith (on, lit.current).withMultipliedAlpha (shade));
 }
 
 void EqButton::mouseDown (const juce::MouseEvent& e)
@@ -877,12 +877,12 @@ void EqAuto::paint (juce::Graphics& g)
 {
     const bool on = normValue >= 0.5f, hot = isMouseOver();
     const auto box = juce::Rectangle<float> (14.2f, 12.8f).withCentre (getLocalBounds().toFloat().getCentre());
-    g.setColour (on ? style::liveColour().withAlpha (hot ? 0.45f : 0.33f) : juce::Colours::white.withAlpha (hot ? 0.1f : 0.04f));
+    g.setColour ((on ? style::liveColour().withAlpha (hot ? 0.45f : 0.33f) : juce::Colours::white.withAlpha (hot ? 0.1f : 0.04f)).withMultipliedAlpha (shade));
     g.fillRoundedRectangle (box, 4.0f);
-    g.setColour (on ? style::liveColour().withAlpha (0.8f) : juce::Colours::white.withAlpha (hot ? 0.26f : 0.15f));
+    g.setColour ((on ? style::liveColour().withAlpha (0.8f) : juce::Colours::white.withAlpha (hot ? 0.26f : 0.15f)).withMultipliedAlpha (shade));
     g.drawRoundedRectangle (box.reduced (0.4f), 3.6f, 0.8f);
     g.setFont (st::fonts::bold (10.2f));
-    g.setColour (on ? st::Theme::get().text : st::Theme::get().textFaint);
+    g.setColour ((on ? st::Theme::get().text : st::Theme::get().textFaint).withMultipliedAlpha (shade));
     g.drawText ("A", box.translated (0.0f, 0.1f), juce::Justification::centred, false);
 }
 

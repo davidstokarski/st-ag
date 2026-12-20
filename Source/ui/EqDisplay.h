@@ -89,6 +89,8 @@ private:
     st::Animated front, profileTab, profileIn, matchIn, listenIn, eqOn, areaIn, effectIn, effectOn, hintIn;
     ModuleId effect = ModuleId::eq;                      // whose picture is there besides the EQ (eq = none)
     Samples effectDb, scratchDb;
+    std::array<float, 4> effectMarks {};                  // its borders (Hz), and what stands at its mark
+    float noiseFloor = -120.0f;                           // learned by De-Noise, eased
     float listenOffset = 0.0f;
     bool listenPlaced = false;
 
@@ -127,6 +129,8 @@ private:
     void renderLevels (float strength);
     bool sampleHistory();
     float levelY (float db) const noexcept { return juce::jmap (juce::jlimit (-60.0f, 0.0f, db), -60.0f, 0.0f, (float) freeHeight - 14.0f, 34.0f); }
+    /** Where the learned noise lies: on the scale of the spectrum, above the floor. */
+    float noiseY() const noexcept { return juce::jlimit (60.0f, (float) freeHeight - 12.0f, juce::jmap (noiseFloor, -84.0f, -14.0f, (float) freeHeight + 1.0f, 44.0f)); }
     void refresh();
 
     // on top of it

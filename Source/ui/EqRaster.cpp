@@ -125,10 +125,11 @@ void ColumnRaster::body (const Columns& top, const Columns& bottom, juce::Colour
         const float yy = (float) row + 0.5f;
         const float strength = 256.0f * clamp01 (juce::jmap (clamp01 (((yy - phase.y) / scale - y0) / (y1 - y0)), a0, a1));
         if (strength < 0.5f) continue;
-        auto* px = reinterpret_cast<juce::uint32*> (data->getLinePointer (row));
+        auto* __restrict px = reinterpret_cast<juce::uint32*> (data->getLinePointer (row));
+        // branch-free, so that it runs four pixels at a time
         for (int x = x0; x < x1; ++x)
         {
-            const float cover = clamp01 ((yy - ta[x]) * sa[x] + 0.5f) * clamp01 ((tb[x] - yy) * sb[x] + 0.5f);
+            const float cover = std::min (1.0f, std::max (0.0f, (yy - ta[x]) * sa[x] + 0.5f)) * std::min (1.0f, std::max (0.0f, (tb[x] - yy) * sb[x] + 0.5f));
             px[x] = blended (px[x], ink, (juce::uint32) (strength * cover * al[x] + 0.5f));
         }
     }
@@ -257,6 +258,19 @@ void ColumnRaster::glow (const Columns& y, float thickness, float blur, juce::Co
         }
     }
 
+    // where each row of cells has any light at all: most of the picture has none
+    spanFrom.assign ((size_t) h + 1, w);
+    spanTo.assign ((size_t) h + 1, 0);
+    for (int row = r0; row < r1; ++row)
+    {
+        const float* s = &cells[(size_t) row * (size_t) w];
+        int first = 0, last = w - 1;
+        while (first < w && s[first] < 1.0e-4f) ++first;
+        while (last >= first && s[last] < 1.0e-4f) --last;
+        spanFrom[(size_t) row] = first;
+        spanTo[(size_t) row] = last + 1;
+    }
+
     const juce::uint32 ink = colour.getARGB() | 0xff000000u;
     const int top = juce::jmax (0, (int) ((float) r0 * cell)), bottom = juce::jmin (height, (int) ((float) r1 * cell));
     a.resize ((size_t) width);
@@ -282,11 +296,15 @@ void ColumnRaster::glow (const Columns& y, float thickness, float blur, juce::Co
             stretch ((int) at + 1, b);
             held = (int) at;
         }
+        const auto k = (size_t) juce::jlimit (0, h - 1, (int) at);
+        const int c0 = juce::jmin (spanFrom[k], spanFrom[k + 1]), c1 = juce::jmax (spanTo[k], spanTo[k + 1]);
+        if (c1 <= c0) continue;
         auto* px = reinterpret_cast<juce::uint32*> (data->getLinePointer (row));
         const float *g0 = a.data(), *g1 = b.data();
         const float strength = 256.0f * clamp01 (alpha);
-        for (int x = 0; x < width; ++x)
-            px[x] = blended (px[x], ink, (juce::uint32) (strength * (g0[x] + (g1[x] - g0[x]) * mix) + 0.5f));
+        for (int x = juce::jmax (0, (int) ((float) (c0 - 1) * cell)); x < juce::jmin (width, (int) ((float) (c1 + 1) * cell) + 1); ++x)
+            if (const auto v = (juce::uint32) (strength * (g0[x] + (g1[x] - g0[x]) * mix) + 0.5f); v > 0)
+                px[x] = blended (px[x], ink, v);
     }
 }
 

@@ -46,6 +46,7 @@ void EqTile::tick (double dt)
 
 bool EqTile::hitTest (int x, int y)
 {
+    if (x >= width - 50 && y < 36) return false;          // the card's switch
     if (y >= 34) return true;
     const juce::Point<int> p (x, y);
     auto over = [&p] (const juce::Component& c) { return c.isVisible() && c.getBounds().contains (p); };

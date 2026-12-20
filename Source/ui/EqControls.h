@@ -31,6 +31,13 @@ private:
     void read();
 };
 
+/** Dimmed without a layer of its own (a component with alpha costs a whole layer per frame): the control draws its ink fainter. */
+struct EqShade
+{
+    virtual ~EqShade() = default;
+    float shade = 1.0f;
+};
+
 /** The number of the band between two arrows that step through the bands from low to high. */
 class EqStepper : public juce::Component, public juce::SettableTooltipClient
 {
@@ -102,7 +109,7 @@ private:
 };
 
 /** A dial with its value on the face, see docs/design/1A. The gestures are those of every knob of the family. */
-class EqDial : public st::Knob
+class EqDial : public st::Knob, public EqShade
 {
 public:
     EqDial (StAgProcessor&, const juce::String& id, const juce::String& name, const juce::String& tooltip, float radius);
@@ -153,7 +160,7 @@ public:
 
 /** Threshold of a band's dynamics: the level it hears rises from below, the handle is the threshold. While it finds it by
     itself the handle moves on its own; taking hold of it sets it by hand. */
-class EqThreshold : public st::ParameterControl
+class EqThreshold : public st::ParameterControl, public EqShade
 {
 public:
     EqThreshold (StAgProcessor&, int band);
@@ -181,7 +188,7 @@ private:
 enum class EqGlyph { power, spectral, tilt, listen, close, split };
 void paintGlyph (juce::Graphics&, EqGlyph, juce::Point<float> centre, juce::Colour);
 
-class EqButton : public juce::Component, public juce::SettableTooltipClient
+class EqButton : public juce::Component, public juce::SettableTooltipClient, public EqShade
 {
 public:
     EqButton (EqGlyph, const juce::String& tooltip);
@@ -205,7 +212,7 @@ private:
 };
 
 /** The "A" over the threshold: finds it by itself. */
-class EqAuto : public st::ParameterControl
+class EqAuto : public st::ParameterControl, public EqShade
 {
 public:
     EqAuto (StAgProcessor&, int band);

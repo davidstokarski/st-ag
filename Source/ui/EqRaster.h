@@ -43,6 +43,7 @@ private:
     std::vector<juce::uint32> rows;                // the backdrop
     Columns a, b, softA, softB;                    // scratch
     std::vector<float> cells, cellScratch;
+    std::vector<int> spanFrom, spanTo;
 
     void readBackdrop (const juce::Component&);
     float toY (float y) const noexcept { return y * scale + phase.y; }
