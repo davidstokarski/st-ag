@@ -458,6 +458,7 @@ TopStrip::TopStrip (StAgProcessor& p, ViewState& v)
                                 (juce::Component*) &shape, (juce::Component*) &strings, (juce::Component*) &style })
         addAndMakeVisible (c);
     for (auto* c : std::initializer_list<juce::Component*> { &source, &mics, &shape, &strings, &style, &limiterOn, input.get(), ceiling.get(), output.get() }) c->setBufferedToImage (true);
+    setOpaque (true);                           // it paints the window's background itself
 }
 
 void TopStrip::tick (double dt)
@@ -476,21 +477,40 @@ void TopStrip::tick (double dt)
 
 void TopStrip::paint (juce::Graphics& g)
 {
+    // a band over the whole width that never changes: one picture, put down pixel for pixel, costs a fraction of painting it.
+    // Only at whole pixel scales, where the picture falls exactly on the pixels; otherwise it would soften the text.
+    const float scale = g.getInternalContext().getPhysicalPixelScaleFactor();
+    if (scale < 1.0f || std::abs (scale - std::round (scale)) > 0.001f) { back = {}; paintBack (g); return; }
+    if (back.isNull() || ! juce::approximatelyEqual (scale, backScale) || back.getWidth() != juce::roundToInt ((float) getWidth() * scale))
+    {
+        back = juce::Image (juce::Image::RGB, juce::jmax (1, juce::roundToInt ((float) getWidth() * scale)), juce::jmax (1, juce::roundToInt ((float) getHeight() * scale)), true);
+        juce::Graphics into (back);
+        into.addTransform (juce::AffineTransform::scale (scale));
+        paintBack (into);
+        backScale = scale;
+    }
+    g.drawImageTransformed (back, juce::AffineTransform::scale (1.0f / backScale));
+}
+
+void TopStrip::paintBack (juce::Graphics& g) const
+{
     const auto& t = st::Theme::get();
+    if (auto* parent = getParentComponent())
+    {
+        // the window's own background, as it is behind this strip: nothing has to be drawn under it
+        const juce::Graphics::ScopedSaveState state (g);
+        g.addTransform (juce::AffineTransform::translation ((float) -getX(), (float) -getY()));
+        style::paintBackdrop (g, parent->getLocalBounds().toFloat());
+    }
     g.setColour (t.bg1.withAlpha (0.55f));
     g.fillRect (getLocalBounds());
-    const auto clip = g.getClipBounds().toFloat();
     static constexpr std::pair<const char*, float> titles[] = { { "Input", 17.9f }, { "Guitar", 457.4f }, { "Tuner", 639.6f }, { "Limiter", 808.1f }, { "Output", 988.1f } };
     g.setFont (titleFont());
+    g.setColour (t.textDim);
     for (auto& [title, x] : titles)
-        if (const juce::Rectangle<float> r (x, 10.4f, 70.0f, 14.0f); clip.intersects (r))
-        {
-            g.setColour (t.textDim);
-            g.drawText (title, r, juce::Justification::centredLeft, false);
-        }
+        g.drawText (title, juce::Rectangle<float> (x, 10.4f, 70.0f, 14.0f), juce::Justification::centredLeft, false);
     for (float x : { 131.9f, 440.3f, 622.4f, 790.7f, 975.5f })
-        if (clip.getX() < x + 1.0f && clip.getRight() > x - 1.0f)
-            st::paint::fadedLine (g, { x, 14.0f }, { x, 84.0f }, juce::Colours::white.withAlpha (0.14f), 0.7f, 0.3f);
+        st::paint::fadedLine (g, { x, 14.0f }, { x, 84.0f }, juce::Colours::white.withAlpha (0.14f), 0.7f, 0.3f);
     g.setColour (juce::Colours::white.withAlpha (0.07f));
     g.fillRect (0.0f, (float) getHeight() - 0.7f, (float) getWidth(), 0.7f);
 }

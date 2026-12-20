@@ -45,7 +45,9 @@ ModuleCard::ModuleCard (StAgProcessor& p, const CardFeed& feed, ModuleId m, std:
     clip.addChildComponent (fading);
     fading.source = &inner();
     clip.setVisible (false);
-    for (auto* c : std::initializer_list<juce::Component*> { &face, &closed, &clip, &power }) addAndMakeVisible (*c);
+    for (auto* c : std::initializer_list<juce::Component*> { &face, &closed, &closedFading, &clip, &power }) addAndMakeVisible (*c);
+    closedFading.source = &closed;
+    closedFading.setVisible (false);
     clip.setVisible (false);
     tell();
     addMouseListener (&inside, true);
@@ -69,8 +71,12 @@ void ModuleCard::setOpenness (float o, bool still, bool grows, int rest)
     if (moving != ! still) face.setBufferedToImage (still);      // while it changes size every frame, a kept picture would only cost
     moving = ! still;
     const float out = 1.0f - smoothstep (o / 0.45f), in = smoothstep ((o - 0.3f) / 0.65f);
-    closed.setVisible (out > 0.01f);
-    closed.setAlpha (out);
+    const bool leaving = out > 0.01f && out < 0.995f;
+    if (! leaving) closedFading.picture = {};
+    closedFading.opacity = out;
+    closedFading.setVisible (leaving);
+    closed.setVisible (out >= 0.995f);
+    if (leaving) closedFading.repaint();
     clip.setVisible (in > 0.01f);
     const bool through = in > 0.01f && in < 0.995f;
     if (! through) fading.picture = {};          // the next fade starts from the inside as it is then
@@ -116,6 +122,7 @@ void ModuleCard::placeInside()
     if (r.isEmpty()) return;
     // everything keeps its distance to the bottom edge, which never moves: opening a card uncovers what is above
     closed.setBounds (r.withTop (r.getBottom() - closedHeight));
+    closedFading.setBounds (closed.getBounds());
     const int w = moving && restWidth > 0 ? restWidth : closed.getWidth();
     picture.setBounds (6, 33, w - 12, 75);
     amount.setBounds (6, 120, w - 12, 42);
@@ -138,9 +145,8 @@ void ModuleCard::paintFace (juce::Graphics& g) const
         g.setColour (t.bg1);
         g.fillRoundedRectangle (r, kRadius);
     }
-    // a card that opens or closes has a new height on every frame: its glass is put together from parts. The others only get a
-    // little wider or narrower, all to the same few sizes: their glass is drawn once per size and kept.
-    if (growing) style::paintMovingCard (g, r, kRadius, style::controlColour(), edge);
+    // while the row moves, a card has a new size on every frame: its glass is put together from the corners of one large card
+    if (moving) style::paintMovingCard (g, r, kRadius, style::controlColour(), edge);
     else style::paintCard (g, r, kRadius, style::controlColour(), edge);
 
     // the name grows into the open card; the EQ's tile writes its own

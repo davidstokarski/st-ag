@@ -63,8 +63,8 @@ private:
         ModuleCard& card;
     } inside { *this };
 
-    /** The open card's inside while it fades in or out: one picture of it, drawn with less and less opacity. Fading the controls
-        themselves would put all of them through a layer of their own on every frame. */
+    /** What fades in or out (the open card's inside, the closed card's): one picture of it, drawn with less and less opacity.
+        Fading the controls themselves would put all of them through a layer of their own on every frame. */
     struct Fading : juce::Component
     {
         Fading() { setInterceptsMouseClicks (false, false); }
@@ -83,7 +83,7 @@ private:
         juce::Component* source = nullptr;
         juce::Image picture;
         float opacity = 0.0f, pictureScale = 1.0f;
-    } fading;
+    } fading, closedFading;
 
     StAgProcessor& proc;
     const ModuleId module;

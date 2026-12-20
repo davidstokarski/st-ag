@@ -139,6 +139,9 @@ private:
     TogglePill limiterOn;
     GuitarPill shape, strings, style;
     bool started = false;                       // the meters have been read once
+    juce::Image back;                           // what never changes: the window's background here, the band, names and lines
+    float backScale = 0.0f;
+    void paintBack (juce::Graphics&) const;
 };
 
 /** Bypass in the footer: quiet text, lit with a small light in front while the plug-in is bypassed. */
