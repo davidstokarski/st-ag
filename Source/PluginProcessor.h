@@ -46,6 +46,7 @@ public:
 
     /** Applies a pending change of latency and stores what has been learned (normally done by a timer). Message thread. */
     void applyPendingChanges();
+    void setStateInformation (const void*, int) override;
     void stateRestored() override;
 
 private:
@@ -80,6 +81,7 @@ private:
 
     void updateKeepParameters();
     void restoreLearned();
+    void repairParameters();
     void timerCallback() override { applyPendingChanges(); }
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StAgProcessor)

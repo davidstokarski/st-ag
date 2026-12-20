@@ -142,14 +142,22 @@ void Engine::process (float* left, float* right, int n, const EngineSettings& s)
     runModules (x, n, s);
     limiter.process (x, n, s.limiterOn, s.limiterDb);
 
+    // the last line of defence: should a part ever break, it starts again instead of staying silent for good
+    float sum = 0.0f;
+    for (int i = 0; i < n; ++i) sum += std::abs (left[i]) + std::abs (right[i]);
+    if (! std::isfinite (sum))
+    {
+        std::fill_n (left, n, 0.0f);
+        std::fill_n (right, n, 0.0f);
+        reset();
+    }
+
     outputGain.setTarget (dbToGain (s.outputDb));
     bypass.setTarget (s.bypass ? 1.0f : 0.0f);
     for (int i = 0; i < n; ++i)
     {
         const float g = outputGain.getNext(), b = bypass.getNext();
-        float l = left[i] * g, r = right[i] * g;
-        if (! std::isfinite (l)) l = 0.0f;
-        if (! std::isfinite (r)) r = 0.0f;
+        const float l = left[i] * g, r = right[i] * g;
         left[i]  = l + b * (dryL[i] - l);
         right[i] = r + b * (dryR[i] - r);
     }
