@@ -42,6 +42,8 @@ ModuleCard::ModuleCard (StAgProcessor& p, const CardFeed& feed, ModuleId m, std:
     closed.addAndMakeVisible (picture);
     closed.addAndMakeVisible (amount);
     clip.addAndMakeVisible (inner());
+    clip.addChildComponent (fading);
+    fading.source = &inner();
     clip.setVisible (false);
     for (auto* c : std::initializer_list<juce::Component*> { &face, &closed, &clip, &power }) addAndMakeVisible (*c);
     clip.setVisible (false);
@@ -57,9 +59,10 @@ void ModuleCard::tell()
                                 : juce::String (moduleName (module)) + ": click for all settings, drag to change the order of the effects, right-click for more");
 }
 
-void ModuleCard::setOpenness (float o, bool still, int rest)
+void ModuleCard::setOpenness (float o, bool still, bool grows, int rest)
 {
-    if (juce::exactlyEqual (o, openness) && still == ! moving && rest == restWidth) return;
+    if (juce::exactlyEqual (o, openness) && still == ! moving && grows == growing && rest == restWidth) return;
+    growing = grows;
     restWidth = rest;
     const bool turned = (o > 0.5f) != (openness > 0.5f);
     openness = o;
@@ -69,7 +72,12 @@ void ModuleCard::setOpenness (float o, bool still, int rest)
     closed.setVisible (out > 0.01f);
     closed.setAlpha (out);
     clip.setVisible (in > 0.01f);
-    inner().setAlpha (in);                       // not `clip`: a component that is faded does not cut off its children
+    const bool through = in > 0.01f && in < 0.995f;
+    if (! through) fading.picture = {};          // the next fade starts from the inside as it is then
+    fading.opacity = in;
+    fading.setVisible (through);
+    inner().setVisible (in >= 0.995f);
+    if (through) fading.repaint();
     if (turned) tell();
     placeInside();
     face.repaint();
@@ -113,6 +121,7 @@ void ModuleCard::placeInside()
     amount.setBounds (6, 120, w - 12, 42);
     clip.setBounds (r);
     inner().setBounds (0, r.getHeight() - openHeight, openWidth(), openHeight);
+    fading.setBounds (inner().getBounds());
     const float o = openness;
     power.setPillSize (mix (15.5f, (float) TogglePill::pillWidth, o), mix (8.7f, (float) TogglePill::pillHeight, o));
     power.setBounds (juce::Rectangle<float> (mix (20.0f, 31.0f, o), 18.0f).withCentre ({ (float) r.getRight() - mix (12.9f, 22.5f, o), (float) r.getY() + mix (16.5f, 18.0f, o) }).toNearestInt());
@@ -129,7 +138,9 @@ void ModuleCard::paintFace (juce::Graphics& g) const
         g.setColour (t.bg1);
         g.fillRoundedRectangle (r, kRadius);
     }
-    if (moving) style::paintMovingCard (g, r, kRadius, style::controlColour(), edge);
+    // a card that opens or closes has a new height on every frame: its glass is put together from parts. The others only get a
+    // little wider or narrower, all to the same few sizes: their glass is drawn once per size and kept.
+    if (growing) style::paintMovingCard (g, r, kRadius, style::controlColour(), edge);
     else style::paintCard (g, r, kRadius, style::controlColour(), edge);
 
     // the name grows into the open card; the EQ's tile writes its own
@@ -263,7 +274,7 @@ void CardRow::layoutCards()
         const float o = opened[(size_t) i].current;
         const int h = juce::roundToInt (mix ((float) ModuleCard::closedHeight, (float) ModuleCard::openHeight, o));
         cards[(size_t) i]->setBounds (juce::Rectangle<int> (x0, bottom - h, x1 - x0, h).expanded (ModuleCard::pad));
-        cards[(size_t) i]->setOpenness (o, still, rest);
+        cards[(size_t) i]->setOpenness (o, still, ! juce::exactlyEqual (o, opened[(size_t) i].target), rest);
     }
 }
 

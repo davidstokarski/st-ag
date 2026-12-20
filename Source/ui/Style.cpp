@@ -112,44 +112,27 @@ void paintCard (juce::Graphics& g, juce::Rectangle<float> box, float radius, juc
 
 void paintMovingCard (juce::Graphics& g, juce::Rectangle<float> box, float radius, juce::Colour tint, float lit)
 {
-    constexpr float w = 100.0f, h = 180.0f;
+    // One large card, laid over the box four times, each time only where it fits: the upper left part from its upper left corner,
+    // the lower right part from its lower right corner and so on. Between the corners a card is even from side to side, and its
+    // colours down the middle change only slowly, so the parts meet without a seam. Pictures put down pixel for pixel cost a
+    // fraction of stretched ones or of gradients.
+    constexpr float w = 420.0f, h = 210.0f;
     const int end = kCardMargin + juce::roundToInt (std::ceil (radius)) + 4;
-    if (box.getWidth() < 2.0f * (float) (end - kCardMargin) || box.getHeight() < 2.0f * (float) (end - kCardMargin)) { paintCard (g, box, radius, tint, lit); return; }
+    if (box.getWidth() > w || box.getHeight() > h || box.getWidth() < (float) (2 * end) || box.getHeight() < (float) (2 * end)) { paintCard (g, box, radius, tint, lit); return; }
     const float scale = juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
-
-    // the nine parts of one card, each an image of its own: a part of an image would be copied again for every drawing
-    struct Pieces { juce::String key; std::array<juce::Image, 9> parts; int edge = 0; };
-    static Pieces kept;
-    const auto key = juce::String (radius, 2) + " " + juce::String (scale, 3);
-    if (kept.key != key)
-    {
-        const auto glass = cardGlass (w, h, radius, scale);
-        const int px = juce::roundToInt ((float) end * scale), pw = glass.getWidth(), ph = glass.getHeight();
-        const int sx[] = { 0, px, pw - px, pw }, sy[] = { 0, px, ph - px, ph };
-        for (int y = 0; y < 3; ++y)
-            for (int x = 0; x < 3; ++x)
-            {
-                // the parts between the corners are even along their length: one pixel of them is enough
-                const int cw = x == 1 ? 1 : sx[x + 1] - sx[x], ch = y == 1 ? 1 : sy[y + 1] - sy[y];
-                kept.parts[(size_t) (y * 3 + x)] = glass.getClippedImage ({ x == 1 ? pw / 2 : sx[x], y == 1 ? ph / 2 : sy[y], cw, ch }).createCopy();
-            }
-        kept.key = key;
-        kept.edge = px;
-    }
-    const auto all = box.expanded ((float) kCardMargin).toNearestInt();
-    const int dx[] = { all.getX(), all.getX() + end, all.getRight() - end, all.getRight() };
-    const int dy[] = { all.getY(), all.getY() + end, all.getBottom() - end, all.getBottom() };
+    const auto glass = cardGlass (w, h, radius, scale);
+    const auto all = box.expanded ((float) kCardMargin);
+    const float iw = (float) glass.getWidth() / scale, ih = (float) glass.getHeight() / scale;
+    const float split = std::round (all.getCentreX()), cut = all.getBottom() - (float) end;
     g.setOpacity (1.0f);
-    g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
-    for (int y = 0; y < 3; ++y)
-        for (int x = 0; x < 3; ++x)
-        {
-            const auto& part = kept.parts[(size_t) (y * 3 + x)];
-            const float tw = (float) (dx[x + 1] - dx[x]), th = (float) (dy[y + 1] - dy[y]);
-            if (tw <= 0.0f || th <= 0.0f) continue;
-            g.drawImageTransformed (part, juce::AffineTransform::scale (tw / (float) part.getWidth(), th / (float) part.getHeight()).translated ((float) dx[x], (float) dy[y]));
-        }
-    g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
+    for (int part = 0; part < 4; ++part)
+    {
+        const bool right = (part & 1) != 0, low = (part & 2) != 0;
+        const auto area = juce::Rectangle<float>::leftTopRightBottom (right ? split : all.getX(), low ? cut : all.getY(), right ? all.getRight() : split, low ? all.getBottom() : cut);
+        const juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (area.toNearestInt());
+        g.drawImageTransformed (glass, juce::AffineTransform::scale (1.0f / scale).translated (right ? all.getRight() - iw : all.getX(), low ? all.getBottom() - ih : all.getY()));
+    }
     g.setColour (juce::Colours::white.withAlpha (0.112f));
     g.drawRoundedRectangle (box.reduced (0.4f), radius - 0.4f, 0.85f);
     if (lit <= 0.01f) return;

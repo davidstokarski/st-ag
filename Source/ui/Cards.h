@@ -22,8 +22,9 @@ public:
 
     ModuleId getModule() const noexcept { return module; }
     int openWidth() const noexcept { return EffectDetail::widthOf (module); }
-    /** 0 = closed, 1 = open. `still`: the row has arrived where it is going. `restWidth`: the width a closed card will have then. */
-    void setOpenness (float, bool still, int restWidth);
+    /** 0 = closed, 1 = open. `still`: the row has arrived where it is going. `restWidth`: the width a closed card will have then.
+        `growing`: this card opens or closes. */
+    void setOpenness (float, bool still, bool growing, int restWidth);
     void setLifted (bool);
     /** Lets go of a card in the middle of a drag; the rest of the drag does nothing. */
     void cancelDrag() { pressed = false; }
@@ -62,6 +63,28 @@ private:
         ModuleCard& card;
     } inside { *this };
 
+    /** The open card's inside while it fades in or out: one picture of it, drawn with less and less opacity. Fading the controls
+        themselves would put all of them through a layer of their own on every frame. */
+    struct Fading : juce::Component
+    {
+        Fading() { setInterceptsMouseClicks (false, false); }
+        void paint (juce::Graphics& g) override
+        {
+            // taken when it is first needed, at the scale it is drawn at
+            const float scale = juce::jlimit (1.0f, 4.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+            if (source != nullptr && (picture.isNull() || ! juce::approximatelyEqual (scale, pictureScale)))
+            {
+                picture = source->createComponentSnapshot (source->getLocalBounds(), true, scale);
+                pictureScale = scale;
+            }
+            g.setOpacity (opacity);
+            g.drawImageTransformed (picture, juce::AffineTransform::scale (1.0f / pictureScale));
+        }
+        juce::Component* source = nullptr;
+        juce::Image picture;
+        float opacity = 0.0f, pictureScale = 1.0f;
+    } fading;
+
     StAgProcessor& proc;
     const ModuleId module;
     TogglePill power;
@@ -72,7 +95,7 @@ private:
     std::unique_ptr<EqTile> eq;
     float openness = 0.0f;
     int restWidth = 0;                                      // the closed content is laid out for this width, not for every one on the way
-    bool moving = false, hover = false, lit = true, lifted = false, pressed = false;
+    bool moving = false, growing = false, hover = false, lit = true, lifted = false, pressed = false;
 
     void paintFace (juce::Graphics&) const;
     juce::Rectangle<float> glass() const { return getLocalBounds().toFloat().reduced ((float) pad); }

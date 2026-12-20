@@ -10,6 +10,9 @@
 #include <cstdlib>
 #include <time.h>
 #endif
+#if JUCE_MAC
+#include <pthread.h>
+#endif
 
 using namespace stag;
 using test::check;
@@ -434,6 +437,9 @@ static test::Suite resting ("cards: pictures rest without a change", []
     it every time. "opening": a card opens every 16 frames, so the row is always on its way. */
 static test::Suite frameTime ("cards: frame time", []
 {
+   #if JUCE_MAC
+    pthread_set_qos_class_self_np (QOS_CLASS_USER_INTERACTIVE, 0);     // as a window's thread: on the fast cores
+   #endif
     for (int scene = 0; scene < 3; ++scene)
     {
         static const char* const names[] = { "EQ open", "Reverb open", "opening" };
@@ -507,6 +513,7 @@ static test::Shot shotDrag ("cards_drag", test::designState, [] (StAgEditor& ed)
     for (int i = 1; i <= 20; ++i) hand.to ((float) i * 8.5f);
 });
 static test::Shot shotMorph ("cards_morph", test::designState, [] (StAgEditor& ed) { ed.getView().setOpenCard (ModuleId::saturate); }, 1.0f, 16);
+static test::Shot shotHalfway ("cards_halfway", test::designState, [] (StAgEditor& ed) { ed.getView().setOpenCard (ModuleId::saturate); }, 1.0f, 11);
 static test::Shot shotLarge ("cards_large", [] (StAgProcessor& p) { test::designState (p); p.uiState.setProperty ("card", (int) ModuleId::chorus, nullptr); }, {}, 1.4f);
 static test::ViewShot shotModule ("cards_module", test::designState, [] (StAgProcessor& p)
 {
