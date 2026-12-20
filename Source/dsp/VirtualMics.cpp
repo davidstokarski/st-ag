@@ -1,4 +1,5 @@
 #include "VirtualMics.h"
+#include "GuitarSound.h"
 
 namespace stag
 {
@@ -10,8 +11,14 @@ void VirtualMics::prepare (double, const MicsParams&) {}
 void VirtualMics::reset() noexcept {}
 void VirtualMics::setOffline (bool) noexcept {}
 void VirtualMics::process (float* const*, int, const MicsParams&) noexcept {}
-float VirtualMics::modelDb (MicModel, float) noexcept { return 0.0f; }
-float VirtualMics::placedDb (const MicParams&, float) noexcept { return 0.0f; }
-float VirtualMics::offsetMs (const MicsParams&) noexcept { return 0.0f; }
+
+float VirtualMics::modelDb (MicModel model, float hz) noexcept { return sound::micDb (model, hz); }
+float VirtualMics::placedDb (const MicParams& p, float hz) noexcept { return sound::PlacedTone (p).db (hz); }
+float VirtualMics::offsetMs (const MicsParams& p) noexcept
+{
+    // between the mics; with only one of them on, between that mic and the pickup
+    const float a = p.mics[0].on ? sound::pathCm (p.mics[0]) : 0.0f, b = p.mics[1].on ? sound::pathCm (p.mics[1]) : 0.0f;
+    return std::abs (a - b) / sound::cmPerMs;
+}
 
 } // namespace stag
