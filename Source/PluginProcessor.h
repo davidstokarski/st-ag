@@ -76,7 +76,7 @@ private:
     } refs;
 
     juce::CriticalSection configLock;                        // prepareToPlay against applyPendingChanges
-    bool prepared = false;
+    std::atomic<bool> prepared { false };
     std::atomic<double> bpm { 120.0 };
 
     void updateKeepParameters();

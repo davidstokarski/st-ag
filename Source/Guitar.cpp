@@ -5,32 +5,48 @@ namespace stag::guitar
 
 namespace
 {
-    // half widths along the body, every 0.14 from x = -0.14 (drawn by hand, smoothed by a spline)
-    using Widths = std::array<float, 10>;
-    const Widths& widths (GuitarShape s) noexcept
+    constexpr int knots = 10;                                // along the body, every 0.14 from x = -0.14
+    constexpr float knotStep = 0.14f;
+
+    /** How one kind of guitar is built: its widths, and how round it closes at the end block and at the neck. */
+    struct Form
     {
-        static const Widths all[] = {
-            { 0.70f, 0.745f, 0.785f, 0.775f, 0.675f, 0.565f, 0.55f,  0.59f,  0.585f, 0.56f },     // Dreadnought
-            { 0.68f, 0.73f,  0.77f,  0.745f, 0.61f,  0.475f, 0.47f,  0.535f, 0.54f,  0.51f },     // Concert
-            { 0.74f, 0.80f,  0.845f, 0.825f, 0.69f,  0.535f, 0.525f, 0.60f,  0.605f, 0.57f },     // Jumbo
-            { 0.60f, 0.645f, 0.68f,  0.66f,  0.555f, 0.445f, 0.435f, 0.485f, 0.49f,  0.465f },    // Parlor
-            { 0.66f, 0.71f,  0.75f,  0.73f,  0.61f,  0.49f,  0.485f, 0.55f,  0.555f, 0.525f } };  // Classical
-        return all[juce::jlimit (0, (int) GuitarShape::count - 1, (int) s)];
-    }
+        std::array<float, knots> width;
+        float endLength, endPower, neckLength, neckPower;
+        std::array<float, knots> bend {};                    // second derivatives of the spline through the widths
+
+        Form (std::array<float, knots> w, float el, float ep, float nl, float np) : width (w), endLength (el), endPower (ep), neckLength (nl), neckPower (np)
+        {
+            std::array<float, knots> a {}, b {};
+            for (size_t i = 1; i + 1 < knots; ++i)
+            {
+                const float p = 0.5f * a[i - 1] + 2.0f;
+                a[i] = -0.5f / p;
+                b[i] = (3.0f * (w[i + 1] - 2.0f * w[i] + w[i - 1]) - 0.5f * b[i - 1]) / p;
+            }
+            for (size_t i = knots - 2; i > 0; --i) bend[i] = a[i] * bend[i + 1] + b[i];
+        }
+    };
+
+    const std::array<Form, (size_t) GuitarShape::count> forms {
+        Form ({ 0.70f, 0.745f, 0.785f, 0.775f, 0.675f, 0.565f, 0.55f,  0.59f,  0.585f, 0.56f },  0.30f, 2.2f, 0.20f, 2.3f),     // Dreadnought: broad waist, square shoulders
+        Form ({ 0.66f, 0.725f, 0.775f, 0.755f, 0.625f, 0.49f,  0.475f, 0.555f, 0.58f,  0.55f },  0.32f, 2.1f, 0.25f, 2.1f),     // Concert: a clear waist
+        Form ({ 0.71f, 0.775f, 0.806f, 0.785f, 0.655f, 0.495f, 0.465f, 0.575f, 0.635f, 0.61f },  0.36f, 2.0f, 0.30f, 1.95f),    // Jumbo: round and narrow in the middle
+        Form ({ 0.60f, 0.655f, 0.69f,  0.675f, 0.57f,  0.445f, 0.425f, 0.49f,  0.515f, 0.49f },  0.33f, 2.1f, 0.27f, 2.0f),     // Parlor: slim
+        Form ({ 0.66f, 0.71f,  0.75f,  0.735f, 0.625f, 0.505f, 0.48f,  0.535f, 0.565f, 0.545f }, 0.36f, 2.0f, 0.28f, 2.0f) };   // Classical: soft curves
+
     float corner (float x, float k, float q) noexcept { return x >= k ? 1.0f : std::pow (juce::jmax (0.0f, 1.0f - std::pow (1.0f - x / k, q)), 1.0f / q); }
 }
 
 float halfWidth (GuitarShape shape, float x) noexcept
 {
     if (x <= 0.0f || x >= 1.0f) return 0.0f;
-    const auto& w = widths (shape);
-    const float z = juce::jlimit (1.0f, 7.999f, (x + 0.14f) / 0.14f);
-    const int i = (int) z;
-    const float t = z - (float) i;
-    auto at = [&w] (int j) { return w[(size_t) juce::jlimit (0, 9, j)]; };
-    const float a = at (i - 1), b = at (i), c = at (i + 1), d = at (i + 2);
-    const float v = 0.5f * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
-    return 0.5f * v * corner (x, 0.30f, 2.2f) * corner (1.0f - x, 0.2f, 2.3f);
+    const auto& f = forms[(size_t) juce::jlimit (0, (int) GuitarShape::count - 1, (int) shape)];
+    const float z = juce::jlimit (0.0f, (float) knots - 1.001f, (x + knotStep) / knotStep);
+    const auto i = (size_t) z;
+    const float t = z - (float) i, u = 1.0f - t;
+    const float v = u * f.width[i] + t * f.width[i + 1] + ((u * u * u - u) * f.bend[i] + (t * t * t - t) * f.bend[i + 1]) / 6.0f;
+    return 0.5f * v * corner (x, f.endLength, f.endPower) * corner (1.0f - x, f.neckLength, f.neckPower);
 }
 
 std::vector<juce::Point<float>> outline (GuitarShape shape, float inset, int steps)
