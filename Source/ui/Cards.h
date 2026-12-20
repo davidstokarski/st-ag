@@ -22,8 +22,8 @@ public:
 
     ModuleId getModule() const noexcept { return module; }
     int openWidth() const noexcept { return EffectDetail::widthOf (module); }
-    /** 0 = closed, 1 = open. `still`: it has arrived there. */
-    void setOpenness (float, bool still);
+    /** 0 = closed, 1 = open. `still`: the row has arrived where it is going. `restWidth`: the width a closed card will have then. */
+    void setOpenness (float, bool still, int restWidth);
     void setLifted (bool);
     /** Lets go of a card in the middle of a drag; the rest of the drag does nothing. */
     void cancelDrag() { pressed = false; }
@@ -71,6 +71,7 @@ private:
     std::unique_ptr<EffectDetail> detail;
     std::unique_ptr<EqTile> eq;
     float openness = 0.0f;
+    int restWidth = 0;                                      // the closed content is laid out for this width, not for every one on the way
     bool moving = false, hover = false, lit = true, lifted = false, pressed = false;
 
     void paintFace (juce::Graphics&) const;

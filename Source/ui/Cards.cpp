@@ -57,11 +57,13 @@ void ModuleCard::tell()
                                 : juce::String (moduleName (module)) + ": click for all settings, drag to change the order of the effects, right-click for more");
 }
 
-void ModuleCard::setOpenness (float o, bool still)
+void ModuleCard::setOpenness (float o, bool still, int rest)
 {
-    if (juce::exactlyEqual (o, openness) && still == ! moving) return;
+    if (juce::exactlyEqual (o, openness) && still == ! moving && rest == restWidth) return;
+    restWidth = rest;
     const bool turned = (o > 0.5f) != (openness > 0.5f);
     openness = o;
+    if (moving != ! still) face.setBufferedToImage (still);      // while it changes size every frame, a kept picture would only cost
     moving = ! still;
     const float out = 1.0f - smoothstep (o / 0.45f), in = smoothstep ((o - 0.3f) / 0.65f);
     closed.setVisible (out > 0.01f);
@@ -106,7 +108,7 @@ void ModuleCard::placeInside()
     if (r.isEmpty()) return;
     // everything keeps its distance to the bottom edge, which never moves: opening a card uncovers what is above
     closed.setBounds (r.withTop (r.getBottom() - closedHeight));
-    const int w = closed.getWidth();
+    const int w = moving && restWidth > 0 ? restWidth : closed.getWidth();
     picture.setBounds (6, 33, w - 12, 75);
     amount.setBounds (6, 120, w - 12, 42);
     clip.setBounds (r);
@@ -244,6 +246,14 @@ void CardRow::layoutCards()
     if (getWidth() == 0) return;
     const auto x = places (order);
     const float one = closedWidth();
+    bool still = true;
+    int rest = getWidth() - 2 * margin - (num - 1) * gap;
+    for (int i = 0; i < num; ++i)
+    {
+        still = still && juce::exactlyEqual (opened[(size_t) i].current, opened[(size_t) i].target) && juce::exactlyEqual (glide[(size_t) i].current, 0.0f);
+        if (opened[(size_t) i].target > 0.5f) rest -= cards[(size_t) i]->openWidth();
+    }
+    rest = (int) std::floor ((float) rest / (float) (num - 1));
     for (int i = 0; i < num; ++i)
     {
         const auto m = (ModuleId) i;
@@ -253,7 +263,7 @@ void CardRow::layoutCards()
         const float o = opened[(size_t) i].current;
         const int h = juce::roundToInt (mix ((float) ModuleCard::closedHeight, (float) ModuleCard::openHeight, o));
         cards[(size_t) i]->setBounds (juce::Rectangle<int> (x0, bottom - h, x1 - x0, h).expanded (ModuleCard::pad));
-        cards[(size_t) i]->setOpenness (o, juce::exactlyEqual (o, opened[(size_t) i].target));
+        cards[(size_t) i]->setOpenness (o, still, rest);
     }
 }
 

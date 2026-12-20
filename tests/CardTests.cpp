@@ -8,6 +8,7 @@
 
 #if ! JUCE_WINDOWS
 #include <cstdlib>
+#include <time.h>
 #endif
 
 using namespace stag;
@@ -88,6 +89,18 @@ namespace
     }
 
     void click (juce::Component& c, juce::Point<float> p) { st::testing::click (c, p); }
+
+    /** Milliseconds of work of this thread: what other programs on the machine do doesn't count. */
+    double busy()
+    {
+       #if JUCE_WINDOWS
+        return juce::Time::getMillisecondCounterHiRes();
+       #else
+        timespec t {};
+        clock_gettime (CLOCK_THREAD_CPUTIME_ID, &t);
+        return 1000.0 * (double) t.tv_sec + 1.0e-6 * (double) t.tv_nsec;
+       #endif
+    }
 }
 
 //==============================================================================
@@ -417,6 +430,8 @@ static test::Suite resting ("cards: pictures rest without a change", []
     check (painted <= 60 * 2, "in silence the pictures were drawn " + juce::String (painted) + " times in 60 frames");   // Chorus drifts on while it is on
 });
 
+/** What one frame of the whole window costs at 2x while the guitar plays: everything is painted, as if the host asked for all of
+    it every time. "opening": a card opens every 16 frames, so the row is always on its way. */
 static test::Suite frameTime ("cards: frame time", []
 {
     for (int scene = 0; scene < 3; ++scene)
@@ -426,20 +441,21 @@ static test::Suite frameTime ("cards: frame time", []
         if (scene == 1) ViewState (w.p).setOpenCard (ModuleId::reverb);
         w.play (120);
         w.paint();
-        std::vector<double> whole, tick;
+        std::vector<double> whole, tick, clock;
         for (int i = 0; i < 240; ++i)
         {
             if (scene == 2 && i % 16 == 0) ViewState (w.p).setOpenCard ((ModuleId) ((i / 16) % kNumModules));
             test::runGuitar (w.p, 2);
-            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            const auto c0 = juce::Time::getMillisecondCounterHiRes();
+            const auto t0 = busy();
             w.ed->stepFrame (1.0 / 60.0);
-            const auto t1 = juce::Time::getMillisecondCounterHiRes();
+            const auto t1 = busy();
             w.paint();
-            whole.push_back (juce::Time::getMillisecondCounterHiRes() - t0);
+            whole.push_back (busy() - t0);
             tick.push_back (t1 - t0);
+            clock.push_back (juce::Time::getMillisecondCounterHiRes() - c0);
         }
-        std::sort (whole.begin(), whole.end());
-        std::sort (tick.begin(), tick.end());
+        for (auto* v : { &whole, &tick, &clock }) std::sort (v->begin(), v->end());
         auto at = [] (const std::vector<double>& v, double part) { return v[(size_t) (part * (double) (v.size() - 1))]; };
         juce::String load;
        #if ! JUCE_WINDOWS
@@ -447,7 +463,8 @@ static test::Suite frameTime ("cards: frame time", []
         if (getloadavg (now, 1) == 1) load = ", machine load " + juce::String (now[0], 1);
        #endif
         std::cout << "  " << juce::String (names[scene]).paddedRight (' ', 12) << " whole window at 2x: median " << juce::String (at (whole, 0.5), 2) << " ms, 95 % " << juce::String (at (whole, 0.95), 2)
-                  << " ms, of which the update " << juce::String (at (tick, 0.5), 2) << " ms" << load << "\n";
+                  << " ms, of which the update " << juce::String (at (tick, 0.5), 2) << " ms (work of this thread; by the clock " << juce::String (at (clock, 0.5), 2)
+                  << " ms" << load << ")\n";
         check (at (whole, 0.5) < 10.0, juce::String (names[scene]) + ": a frame takes " + juce::String (at (whole, 0.5), 2) + " ms");
     }
 });
