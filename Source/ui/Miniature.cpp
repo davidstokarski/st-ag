@@ -401,14 +401,16 @@ void Miniature::paintSaturate (juce::Graphics& g, juce::Rectangle<float> r) cons
 void Miniature::paintWiden (juce::Graphics& g, juce::Rectangle<float> r) const
 {
     const auto p = proc.readSettings().widen;
-    const float k = weight(), pi = juce::MathConstants<float>::pi;
-    const float radius = juce::jmin (0.42f * r.getWidth(), r.getHeight() - 19.0f), inner = 0.25f * radius;
-    const juce::Point<float> c (r.getCentreX(), r.getBottom() - 7.5f * (radius > 40.0f ? 1.35f : 1.0f));
+    const float pi = juce::MathConstants<float>::pi;
+    const float radius = juce::jmin (0.42f * r.getWidth(), r.getHeight() - 19.0f);
+    const bool big = radius > 40.0f;
+    const float inner = (big ? 0.3f : 0.25f) * radius;
+    const juce::Point<float> c (r.getCentreX(), r.getBottom() - 7.5f * (big ? 1.35f : 1.0f));
     juce::Path arc;
     arc.addCentredArc (c.x, c.y, radius, radius, 0.0f, -0.472f * pi, 0.472f * pi, true);
     g.setColour (juce::Colours::white.withAlpha (0.1f));
     g.strokePath (arc, juce::PathStrokeType (0.85f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    const int rays = radius > 40.0f ? 26 : 17;                                         // on each side
+    const int rays = big ? 23 : 17;                                                    // on each side
     const float mid = lit ? 0.25f + 0.75f * feed.mid : 0.75f, side = juce::jmin (1.0f, p.width * 1.9f) * (lit ? 0.3f + 0.7f * juce::jmax (feed.side, 0.6f * feed.mid) : 0.8f);
     for (int i = -rays; i <= rays; ++i)
     {
@@ -421,7 +423,7 @@ void Miniature::paintWiden (juce::Graphics& g, juce::Rectangle<float> r) const
         ray.startNewSubPath (c.getPointOnCircumference (inner, a * 0.472f * pi));
         ray.lineTo (c.getPointOnCircumference (inner + length, a * 0.472f * pi));
         g.setColour (sides ? purple().withAlpha (0.35f + 0.6f * juce::jmin (1.0f, p.width * 4.0f)) : grey);
-        g.strokePath (ray, stroke (1.35f * k * (radius > 40.0f ? 1.25f : 1.0f)));
+        g.strokePath (ray, stroke (big ? 1.7f : 1.35f));
     }
 }
 

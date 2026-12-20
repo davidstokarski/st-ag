@@ -86,6 +86,7 @@ private:
 class GuitarPill : public st::Dropdown
 {
 public:
+    static constexpr float textStart = 10.3f, textEnd = 17.3f;
     GuitarPill (StAgProcessor&, const juce::String& id, const juce::String& tooltip);
     void paint (juce::Graphics&) override;
 };

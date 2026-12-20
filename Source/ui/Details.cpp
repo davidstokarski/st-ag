@@ -58,7 +58,7 @@ const char* amountTooltip (ModuleId m)
 //==============================================================================
 namespace
 {
-    constexpr int kPad = 10, kGap = 8, kPictureTop = 38, kPictureHeight = 98, kPicture = 116, kBlock = kPad + kPicture + 12;
+    constexpr int kPad = 10, kGap = 8, kPictureTop = 38, kPictureHeight = 103, kPicture = 116, kBlock = kPad + kPicture + 12;
     constexpr int kRows[] = { 48, 100, 152 };           // of the slider fields, names included
     constexpr int kFieldHeight = 42;                    // as on the closed cards: the main control stays where it was
     constexpr int kSmallPicture = 108, kSmallBlock = kPad + kSmallPicture + 12;        // in the two fullest cards

@@ -8,6 +8,7 @@ namespace
 {
     juce::Font titleFont() { return st::fonts::semibold (11.6f); }
     const juce::Colour resting (0xff7b7984);             // a drawing that is not chosen
+    constexpr float kResting = 0.35f;                    // the Virtual Mics card while it is of no use
 
     juce::Colour live() { return style::liveColour(); }
 
@@ -197,7 +198,7 @@ MicsCard::MicsCard (StAgProcessor& p, ViewState& v) : proc (p), view (v), power 
     addAndMakeVisible (power);
     opened.snap (view.showsEffects() ? 0.0f : 1.0f);
     presence.snap (isResting() ? 0.0f : 1.0f);
-    setAlpha (0.43f + 0.57f * presence.current);
+    setAlpha (kResting + (1.0f - kResting) * presence.current);
     tell();
 }
 
@@ -213,13 +214,13 @@ void MicsCard::tell()
 juce::Rectangle<float> MicsCard::well (int mic) const
 {
     const auto b = box();
-    return { b.getX() + 8.3f + 102.2f * (float) mic, b.getY() + 27.0f, 96.5f, 36.4f };
+    return { b.getX() + 7.9f + 102.2f * (float) mic, b.getY() + 26.6f, 97.2f, 37.2f };
 }
 
 void MicsCard::resized()
 {
     const auto b = box();
-    power.setBounds (juce::Rectangle<float> (27.0f, 18.0f).withCentre ({ b.getRight() - 20.1f, b.getY() + 13.8f }).toNearestInt());
+    power.setBounds (juce::Rectangle<float> (27.0f, 18.0f).withCentre ({ b.getRight() - 19.6f, b.getY() + 13.4f }).toNearestInt());
 }
 
 void MicsCard::tick (double dt)
@@ -231,7 +232,7 @@ void MicsCard::tick (double dt)
     if (! juce::exactlyEqual (presence.current, presence.target))
     {
         presence.tick (dt, 14.0f);
-        setAlpha (0.43f + 0.57f * presence.current);
+        setAlpha (kResting + (1.0f - kResting) * presence.current);
         tell();
     }
     Look now;
@@ -264,7 +265,7 @@ void MicsCard::paint (juce::Graphics& g)
     }
     g.setFont (st::fonts::semibold (12.4f));
     g.setColour (t.text);
-    g.drawText ("Virtual Mics", juce::Rectangle<float> (b.getX() + 9.6f, b.getY() + 6.3f, 120.0f, 15.0f), juce::Justification::centredLeft, false);
+    g.drawText ("Virtual Mics", juce::Rectangle<float> (b.getX() + 9.6f, b.getY() + 5.7f, 120.0f, 15.0f), juce::Justification::centredLeft, false);
 
     const auto warm = style::controlColour().interpolatedWith (juce::Colours::white, 0.12f);
     for (int m = 0; m < numMics; ++m)
@@ -274,13 +275,13 @@ void MicsCard::paint (juce::Graphics& g)
         if (hover == m && over) { g.setColour (juce::Colours::white.withAlpha (0.08f)); g.drawRoundedRectangle (w.reduced (0.4f), 6.8f, 0.8f); }
         const float there = look.on[(size_t) m] && look.powered ? 1.0f : 0.5f;
         const auto model = (MicModel) juce::jmax (0, look.model[(size_t) m]);
-        paintMic (g, model, { w.getX() + 5.0f, w.getY() + 3.2f, 16.0f, 30.0f }, warm.withMultipliedAlpha (there));
+        paintMic (g, model, { w.getX() + 5.4f, w.getY() + 3.6f, 16.0f, 30.0f }, warm.withMultipliedAlpha (there));
         g.setFont (st::fonts::semibold (11.4f));
         g.setColour (t.text.withMultipliedAlpha (there));
-        g.drawText (micName (model), juce::Rectangle<float> (w.getX() + 25.5f, w.getY() + 4.7f, w.getWidth() - 27.0f, 14.0f), juce::Justification::centredLeft, false);
+        g.drawText (micName (model), juce::Rectangle<float> (w.getX() + 25.9f, w.getY() + 5.1f, w.getWidth() - 27.0f, 14.0f), juce::Justification::centredLeft, false);
         g.setFont (st::fonts::medium (10.7f));
         g.setColour (t.textDim.withMultipliedAlpha (there));
-        g.drawText (m == stringsMic ? "Strings" : "Body", juce::Rectangle<float> (w.getX() + 25.5f, w.getY() + 18.0f, w.getWidth() - 27.0f, 13.0f), juce::Justification::centredLeft, false);
+        g.drawText (m == stringsMic ? "Strings" : "Body", juce::Rectangle<float> (w.getX() + 25.9f, w.getY() + 18.4f, w.getWidth() - 27.0f, 13.0f), juce::Justification::centredLeft, false);
     }
 
     // the arrow turns from "there is more" to "close"
@@ -323,9 +324,12 @@ void GuitarPill::paint (juce::Graphics& g)
     g.setColour (juce::Colours::white.withAlpha (over ? 0.24f : 0.13f));
     g.drawRoundedRectangle (r.reduced (0.35f), round - 0.35f, 0.7f);
     style::paintChevron (g, { r.getRight() - 12.3f, r.getCentreY() }, over ? t.text : t.textDim);
-    g.setFont (st::fonts::semibold (12.4f));
+    // the one long name is written a little smaller rather than squeezed
+    const auto text = param.getCurrentValueAsText();
+    const float room = r.getWidth() - textStart - textEnd, need = st::fonts::stringWidth (st::fonts::semibold (12.4f), text);
+    g.setFont (st::fonts::semibold (12.4f * juce::jmin (1.0f, room / juce::jmax (1.0f, need))));
     g.setColour (t.text);
-    g.drawFittedText (param.getCurrentValueAsText(), r.withTrimmedLeft (10.3f).withTrimmedRight (18.5f).toNearestInt(), juce::Justification::centredLeft, 1, 0.75f);
+    g.drawText (text, r.withTrimmedLeft (textStart).withWidth (room + 2.0f), juce::Justification::centredLeft, false);
 }
 
 //==============================================================================

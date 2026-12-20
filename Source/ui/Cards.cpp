@@ -67,7 +67,7 @@ void ModuleCard::setOpenness (float o, bool still)
     closed.setVisible (out > 0.01f);
     closed.setAlpha (out);
     clip.setVisible (in > 0.01f);
-    clip.setAlpha (in);
+    inner().setAlpha (in);                       // not `clip`: a component that is faded does not cut off its children
     if (turned) tell();
     placeInside();
     face.repaint();
@@ -113,7 +113,7 @@ void ModuleCard::placeInside()
     inner().setBounds (0, r.getHeight() - openHeight, openWidth(), openHeight);
     const float o = openness;
     power.setPillSize (mix (15.5f, (float) TogglePill::pillWidth, o), mix (8.7f, (float) TogglePill::pillHeight, o));
-    power.setBounds (juce::Rectangle<float> (mix (20.0f, 31.0f, o), 18.0f).withCentre ({ (float) r.getRight() - mix (13.2f, 22.5f, o), (float) r.getY() + mix (16.5f, 18.0f, o) }).toNearestInt());
+    power.setBounds (juce::Rectangle<float> (mix (20.0f, 31.0f, o), 18.0f).withCentre ({ (float) r.getRight() - mix (12.9f, 22.5f, o), (float) r.getY() + mix (16.5f, 18.0f, o) }).toNearestInt());
 }
 
 void ModuleCard::paintFace (juce::Graphics& g) const
@@ -121,6 +121,12 @@ void ModuleCard::paintFace (juce::Graphics& g) const
     const auto& t = st::Theme::get();
     const auto r = glass();
     const float edge = juce::jmax (0.8f * openness, lifted ? 1.0f : hover ? 0.28f : 0.0f);
+    if (lifted)
+    {
+        // in the hand it covers what it passes
+        g.setColour (t.bg1);
+        g.fillRoundedRectangle (r, kRadius);
+    }
     if (moving) style::paintMovingCard (g, r, kRadius, style::controlColour(), edge);
     else style::paintCard (g, r, kRadius, style::controlColour(), edge);
 
@@ -128,7 +134,7 @@ void ModuleCard::paintFace (juce::Graphics& g) const
     const float o = openness, shown = eq != nullptr ? 1.0f - smoothstep (o / 0.6f) : 1.0f;
     if (shown > 0.01f)
     {
-        g.setFont (st::fonts::semibold (mix (10.8f, 14.4f, o)));
+        g.setFont (st::fonts::semibold (mix (10.6f, 14.4f, o)));
         g.setColour (t.text.withAlpha (shown));
         g.drawText (moduleName (module), juce::Rectangle<float> (r.getX() + mix (6.0f, 10.4f, o), r.getY() + mix (16.5f, 18.0f, o) - 10.0f, 90.0f, 20.0f), juce::Justification::centredLeft, false);
     }
