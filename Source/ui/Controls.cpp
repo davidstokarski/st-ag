@@ -144,7 +144,7 @@ namespace
         juce::String number, unit;
         explicit ValueText (const juce::String& text) : number (withMinus (text))
         {
-            static const juce::StringArray units { "%", "dB", "Hz", "kHz", "ms", "s", "st", "ct", "oct" };
+            static const juce::StringArray units { "%", "dB", "Hz", "kHz", "ms", "s", "st", "ct", "oct", "cm" };
             const int split = text.length() - text.trimEnd().length() + text.indexOfAnyOf ("%dHkmsco");
             if (split <= 0 || ! units.contains (text.substring (split).trim()) || ! text.substring (0, split).containsOnly ("+-0123456789. ")) return;
             number = withMinus (text.substring (0, split).trimEnd());

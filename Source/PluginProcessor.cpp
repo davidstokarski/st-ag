@@ -373,7 +373,7 @@ void StAgProcessor::prepareToPlay (double sampleRate, int)
     prepareShell (sampleRate);
     engine.setOffline (isNonRealtime());
     engine.prepare (sampleRate, readSettings());
-    prepared = true;
+    prepared.store (true, std::memory_order_release);
     setLatencySamples (engine.getLatencySamples());
 }
 
@@ -383,6 +383,11 @@ void StAgProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     const int total = buffer.getNumSamples();
     const int ins = getMainBusNumInputChannels(), outs = getMainBusNumOutputChannels();
     if (buffer.getNumChannels() == 0 || ins == 0 || outs == 0) return;
+    if (! prepared.load (std::memory_order_acquire))            // some hosts ask for sound before they prepare
+    {
+        buffer.clear();
+        return;
+    }
     engine.setOffline (isNonRealtime());
 
     if (auto* head = getPlayHead())
