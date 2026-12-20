@@ -1360,7 +1360,22 @@ static test::Suite effectsCost ("mics: body squeak tuner cost and memory", []
             });
             touched = MemoryWatch::count;
         }
+        // the tuner's analysis is spread over chunks: no chunk carries much of it
+        double worstChunk = 0.0;
+        {
+            Tuner t;
+            t.prepare (fs);
+            auto b = sound;
+            chunks (b, [&] (float* const* x, int n, int)
+            {
+                const auto start = juce::Time::getHighResolutionTicks();
+                t.process (x, n, 440.0f);
+                worstChunk = juce::jmax (worstChunk, juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - start));
+            });
+        }
         const double all = each[0] + each[1] + each[2];
+        std::cout << "  " << juce::roundToInt (fs) << " Hz: tuner's busiest chunk " << juce::String (worstChunk * 1.0e6, 1) << " us (a chunk lasts " << juce::roundToInt (kMaxChunk / fs * 1.0e6) << " us)" << std::endl;
+        test::check (worstChunk < 0.1 * kMaxChunk / fs, "a tuner chunk takes " + juce::String (worstChunk * 1.0e6, 1) + " us");
         std::cout << "  " << juce::roundToInt (fs) << " Hz: body " << juce::String (each[0], 2) << " %, squeak " << juce::String (each[1], 2) << " %, tuner "
                   << juce::String (each[2], 2) << " %, together " << juce::String (all, 2) << " % of a core" << std::endl;
         test::check (touched == 0, "the audio thread touches memory " + juce::String (touched) + " times");
