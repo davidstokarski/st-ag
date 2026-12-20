@@ -1,6 +1,6 @@
 #pragma once
-#include "Controls.h"
-#include "ViewState.h"
+#include "EqActions.h"
+#include "EqRaster.h"
 
 namespace stag
 {
@@ -8,8 +8,11 @@ namespace stag
 /** The EQ over the whole width of the window: spectrum before and after, the profile as a purple layer, and the manual bands on
     top of it. The warm white line is the sum of both, what is heard. See docs/design/1A to 1D.
 
-    While another card is open the same display carries that effect's own picture (`setCard`): the EQ steps back. */
-class EqDisplay : public juce::Component
+    While another card is open the same display carries that effect's own picture: the EQ steps back.
+
+    Bands placed on one side (left / right, mid / side) make two lines out of the sum, one per side; the line of the selected
+    band is the bright one. */
+class EqDisplay : public juce::Component, public juce::TooltipClient
 {
 public:
     EqDisplay (StAgProcessor&, ViewState&);
@@ -19,16 +22,151 @@ public:
     void tick (double dt);
     void paint (juce::Graphics&) override;
     void resized() override;
+    bool hitTest (int, int y) override { return y < freeHeight; }
+    juce::String getTooltip() override;
+
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    bool keyPressed (const juce::KeyPress&) override;
 
     // For the tests and snapshots
     float xForHz (float hz) const noexcept;
     float hzForX (float x) const noexcept;
     float yForDb (float db) const noexcept;
+    float dbForY (float y) const noexcept;
+    /** The bright line at a frequency (dB), and the profile's share of it. */
+    float heardDb (float hz) const noexcept;
+    float profileDb (float hz) const noexcept;
+    juce::Point<float> handle (int band) const noexcept;
+    int bandAt (juce::Point<float>) const;
+    /** The marker of the selected band's dynamic range; outside of the display when there is none. */
+    juce::Point<float> rangeMarker() const noexcept;
+    juce::String getHint() const { return hintText; }
+    ModuleId shownEffect() const noexcept { return effect; }
+    void typeValue (int band, int field = 0);
+    juce::TextEditor* getEntry() const noexcept { return entry.get(); }
 
 private:
+    using Columns = ColumnRaster::Columns;
+    using Samples = std::vector<float>;                  // dB every `step` px across the display
+
     StAgProcessor& proc;
     ViewState& view;
-    int freeHeight = 320;
+    int freeHeight = 327;
+    ColumnRaster raster;
+    st::SpectrumAnalyzer before, after;
+
+    // What the curves are made of. Everything is worked out only when what it depends on has changed.
+    static constexpr float step = 3.0f;
+    struct Band
+    {
+        BandParams params;
+        bool known = false;
+        float dynamics = 0.0f;                           // dB it adds right now
+        st::Animated presence;                           // 0..1: switched on and off softly
+        Samples still, live, far, spectral;              // without dynamics, right now, at the end of the range
+    };
+    std::array<Band, limits::numBands> bands;
+    EngineSettings settings;
+    float bandScale = -1.0f;
+    double sampleRate = 0.0;
+    Samples hz;                                          // the frequencies of the samples
+    Samples applied, appliedTarget, match, heard, main, still, far, flat;
+    std::array<Samples, 5> sums;                         // one per placement
+    std::array<bool, 5> sumShown {};
+    int mainSum = 0;
+    ProfileParams profile;
+    ProfileCurve measured {};
+    bool measuredKnown = false, profileKnown = false, curvesChanged = true;
+    int selected = -1;
+
+    // What is shown, eased
+    st::Animated front, profileTab, profileIn, matchIn, listenIn, eqOn, areaIn, effectIn, effectOn, hintIn;
+    ModuleId effect = ModuleId::eq;                      // whose picture is there besides the EQ (eq = none)
+    Samples effectDb, scratchDb;
+    float listenOffset = 0.0f;
+    bool listenPlaced = false;
+
+    // Compress: its level over time
+    st::HistoryReader history;
+    st::SmoothScroll scroll;
+    struct Moment { float in = 0.0f, out = 0.0f, gain = 0.0f; };
+    std::vector<Moment> moments, slopes;
+    Columns levelIn, levelOut, levelGain, levelAcross, gainAcross;
+
+    Columns a, b, c, across, everywhere, bottomLine;     // scratch
+
+    int numSamples() const noexcept { return (int) hz.size(); }
+    float sampleAt (const Samples&, float x) const noexcept;
+    bool updateCurves (double dt);
+    void catchUp();
+    bool updateEffect (double dt);
+    void addUp();
+    void toColumns (const Samples& db, Columns& y) const;
+    void toColumns (const Samples& db, Columns& y, float lowest, float highest) const;
+    float lineBottom() const noexcept { return (float) freeHeight - 3.0f; }
+    float tall() const noexcept { return (float) freeHeight + 6.0f; }
+
+    // the picture
+    void render();
+    void renderGrid();
+    void renderSpectrum (float strength, float beforeStrength);
+    void renderProfile();
+    void renderListening();
+    void renderSum();
+    void renderEffect();
+    void renderGain (const Samples& db, float strength);
+    void renderEdge (float lowHz, float highHz, float strength);
+    void renderLevels (float strength);
+    bool sampleHistory();
+    float levelY (float db) const noexcept { return juce::jmap (juce::jlimit (-60.0f, 0.0f, db), -60.0f, 0.0f, (float) freeHeight - 14.0f, 34.0f); }
+    void refresh();
+
+    // on top of it
+    juce::Image scaleImage;
+    float scaleImageScale = 0.0f, scaleImageLevels = -1.0f;
+    void paintScales (juce::Graphics&);
+    void paintHandles (juce::Graphics&);
+    void paintRange (juce::Graphics&);
+    void paintEffectMarks (juce::Graphics&);
+    void paintReadout (juce::Graphics&);
+    void paintHint (juce::Graphics&);
+
+    // the mouse
+    enum class Drag { none, fresh, band, range };
+    Drag drag = Drag::none;
+    int hover = -1, dragged = -1, pendingToggle = -1;
+    bool hoverRange = false, axisFree = true, axisX = true, axisY = true, dragSplitsStep = true;
+    juce::Point<float> pressed, lastDrag;
+    float movedX = 0.0f, movedDb = 0.0f;
+    BandParams start;
+    juce::RangedAudioParameter* held[3] {};
+    void hold (int band, std::initializer_list<const char*> suffixes);
+    void letGo();
+    void setHeld (int band, const char* suffix, float plain);
+    void beginBandDrag (int band, juce::Point<float>, bool newStep);
+    void dragBand (const juce::MouseEvent&);
+    float scaleOfGains() const noexcept { return juce::jmax (0.1f, settings.eq.scale); }
+    void say (const juce::String&, juce::Point<float>);
+
+    int wheelBand = -1;
+    double wheelLeft = 0.0;
+    void endWheel();
+
+    juce::String hintText;
+    juce::Point<float> hintAt;
+    double hintLeft = 0.0;
+
+    std::unique_ptr<juce::TextEditor> entry, retired;
+    int entryBand = -1, entryField = 0;
+    void commitEntry (bool apply, bool next);
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EqDisplay)
 };
 
 } // namespace stag

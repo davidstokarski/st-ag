@@ -1,0 +1,981 @@
+#include "EqControls.h"
+
+namespace stag
+{
+
+namespace
+{
+    juce::Colour bright (juce::Colour c, float white) { return c.interpolatedWith (juce::Colours::white, white); }
+    juce::Colour purple (float white = 0.18f) { return bright (style::liveColour(), white); }
+    float wheelOf (const juce::MouseWheelDetails& w) { return (std::abs (w.deltaY) > std::abs (w.deltaX) ? w.deltaY : -w.deltaX) * (w.isReversed ? -1.0f : 1.0f); }
+
+    /** Signed, with one decimal, and plain zero: "+3.4", "−5.0", "0.0". */
+    juce::String signedValue (float v)
+    {
+        const auto digits = juce::String (std::abs (v), 1);
+        if (! digits.containsAnyOf ("123456789")) return digits;
+        return (v < 0.0f ? juce::String::charToString ((juce::juce_wchar) 0x2212) : juce::String ("+")) + digits;
+    }
+
+    /** A value with its unit in grey behind it, centred. */
+    void drawCentred (juce::Graphics& g, const juce::String& text, juce::Point<float> c, float height, juce::Colour colour, float widest)
+    {
+        const int gap = text.indexOfChar (' ');
+        const auto number = gap < 0 ? text : text.substring (0, gap), unit = gap < 0 ? juce::String() : text.substring (gap + 1);
+        auto big = st::fonts::semibold (height), small = st::fonts::medium (height * 0.94f);
+        const float space = unit.isEmpty() ? 0.0f : height * 0.3f;
+        float w = st::fonts::stringWidth (big, number), u = unit.isEmpty() ? 0.0f : st::fonts::stringWidth (small, unit);
+        if (w + u + space > widest)
+        {
+            const float k = widest / (w + u + space);
+            big = st::fonts::semibold (height * k);
+            small = st::fonts::medium (height * 0.94f * k);
+            w *= k;
+            u *= k;
+        }
+        const float x = c.x - 0.5f * (w + u + space);
+        g.setFont (big);
+        g.setColour (colour);
+        g.drawText (number, juce::Rectangle<float> (x, c.y - 10.0f, w + 2.0f, 20.0f), juce::Justification::centredLeft, false);
+        if (unit.isEmpty()) return;
+        g.setFont (small);
+        g.setColour (st::Theme::get().textFaint.withMultipliedAlpha (colour.getFloatAlpha()));
+        g.drawText (unit, juce::Rectangle<float> (x + w + space, c.y - 10.0f, u + 2.0f, 20.0f), juce::Justification::centredLeft, false);
+    }
+}
+
+void paintEqField (juce::Graphics& g, juce::Rectangle<float> r, bool active, float radius)
+{
+    g.setColour (juce::Colour (0xff0a090c).withAlpha (0.55f));
+    g.fillRoundedRectangle (r, radius);
+    g.setColour (juce::Colours::white.withAlpha (active ? 0.16f : 0.07f));
+    g.drawRoundedRectangle (r.reduced (0.35f), radius - 0.35f, 0.7f);
+}
+
+//==============================================================================
+namespace
+{
+    // the bar lies at (0.1, 0.6) in its component
+    constexpr float barX = 0.1f, barY = 0.6f, barW = 133.9f, barH = 20.9f;
+    const juce::Rectangle<float> pills[] = { { 2.0f, 2.75f, 62.2f, 16.9f }, { 69.4f, 2.75f, 62.2f, 16.9f } };
+    constexpr float lightX[] = { 9.9f, 77.1f }, wordX[] = { 21.5f, 87.1f };
+}
+
+EqTabs::EqTabs (StAgProcessor& p, ViewState& v) : proc (p), view (v)
+{
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    read();
+    tab.snap (view.profileTab() ? 0.0f : 1.0f);
+    profileLit.snap (analyzed && profileOn ? 1.0f : 0.0f);
+    manualLit.snap (manualOn ? 1.0f : 0.0f);
+}
+
+void EqTabs::read()
+{
+    analyzed = proc.getEngine().eq.profile.hasMeasured();
+    profileOn = isOn (proc, ids::profileOn);
+    manualOn = isOn (proc, ids::manualOn);
+}
+
+void EqTabs::tick (double dt)
+{
+    read();
+    tab.setTarget (view.profileTab() ? 0.0f : 1.0f);
+    profileLit.setTarget (analyzed && profileOn ? 1.0f : 0.0f);
+    manualLit.setTarget (manualOn ? 1.0f : 0.0f);
+    bool moves = tab.tick (dt, 18.0f);
+    moves = profileLit.tick (dt, 18.0f) || moves;
+    moves = manualLit.tick (dt, 18.0f) || moves;
+    if (moves) repaint();
+}
+
+juce::Rectangle<float> EqTabs::areaOf (Part p)
+{
+    switch (p)
+    {
+        case Part::profileLight: return { 0.0f, 0.0f, 19.0f, 22.0f };
+        case Part::profile:      return { 19.0f, 0.0f, 48.0f, 22.0f };
+        case Part::manualLight:  return { 67.0f, 0.0f, 18.5f, 22.0f };
+        case Part::manual:       return { 85.5f, 0.0f, 48.5f, 22.0f };
+        case Part::none: break;
+    }
+    return {};
+}
+
+EqTabs::Part EqTabs::partAt (juce::Point<float> p)
+{
+    for (auto part : { Part::profileLight, Part::profile, Part::manualLight, Part::manual }) if (areaOf (part).contains (p)) return part;
+    return Part::none;
+}
+
+juce::String EqTabs::getTooltip()
+{
+    switch (over)
+    {
+        case Part::profileLight:
+            return ! analyzed ? "The profile does nothing yet: analyze your guitar first"
+                 : profileOn ? "The profile EQ is on. Click to switch it off, Manual stays as it is" : "The profile EQ is off. Click to switch it on";
+        case Part::manualLight: return manualOn ? "The manual EQ is on. Click to switch it off, Profile stays as it is" : "The manual EQ is off. Click to switch it on";
+        case Part::profile:     return "Shows the profile: an EQ worked out from the sound of your guitar. It lies underneath the manual bands, both are heard";
+        case Part::manual:      return "Shows the manual bands. They lie on top of the profile, both are heard";
+        case Part::none: break;
+    }
+    return {};
+}
+
+void EqTabs::paint (juce::Graphics& g)
+{
+    const auto& t = st::Theme::get();
+    const auto bar = juce::Rectangle<float> (barX, barY, barW, barH);
+    g.setColour (juce::Colour (0xff0a090c).withAlpha (0.62f));
+    g.fillRoundedRectangle (bar, barH * 0.5f);
+    g.setColour (juce::Colours::white.withAlpha (0.07f));
+    g.drawRoundedRectangle (bar.reduced (0.35f), barH * 0.5f - 0.35f, 0.7f);
+
+    const float at = smoothstep (tab.current);
+    const auto pill = pills[0].withX (pills[0].getX() + (pills[1].getX() - pills[0].getX()) * at);
+    g.setColour (style::liveColour().withAlpha (0.33f));
+    g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
+    g.setColour (style::liveColour().withAlpha (0.62f));
+    g.drawRoundedRectangle (pill.reduced (0.4f), pill.getHeight() * 0.5f - 0.4f, 0.8f);
+
+    const float y = bar.getCentreY();
+    for (int i = 0; i < 2; ++i)
+    {
+        const bool overLight = over == (i == 0 ? Part::profileLight : Part::manualLight), overWord = over == (i == 0 ? Part::profile : Part::manual);
+        const float on = i == 0 ? profileLit.current : manualLit.current, shown = i == 0 ? 1.0f - at : at;
+        const auto ink = i == 0 ? purple() : bright (style::controlColour(), 0.2f);
+        auto circle = [&] (float r) { return juce::Rectangle<float> (2.0f * r, 2.0f * r).withCentre ({ lightX[i], y }); };
+        if (overLight) { g.setColour (ink.withAlpha (0.2f)); g.fillEllipse (circle (6.2f)); }
+        if (on < 0.99f) { g.setColour (t.textFaint.withAlpha ((overLight ? 1.0f : 0.8f) * (1.0f - on))); g.drawEllipse (circle (2.2f), 1.0f); }
+        if (on > 0.01f) { g.setColour (ink.withAlpha (on)); g.fillEllipse (circle (2.0f + 0.35f * on)); }
+        g.setFont (st::fonts::semibold (11.5f));
+        g.setColour (t.textDim.interpolatedWith (t.text, juce::jmax (shown, overWord ? 0.8f : 0.0f)));
+        g.drawText (i == 0 ? "Profile" : "Manual", juce::Rectangle<float> (wordX[i], bar.getY(), 46.0f, bar.getHeight()), juce::Justification::centredLeft, false);
+    }
+}
+
+void EqTabs::mouseMove (const juce::MouseEvent& e)
+{
+    const auto p = partAt (e.position);
+    if (p != over) { over = p; repaint(); }
+}
+
+void EqTabs::mouseExit (const juce::MouseEvent&) { over = Part::none; repaint(); }
+
+void EqTabs::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu()) return;
+    read();
+    switch (partAt (e.position))
+    {
+        case Part::profileLight:
+            if (! analyzed) view.setProfileTab (true);                 // where the analysis starts
+            else setParams (proc, profileOn ? "Profile EQ off" : "Profile EQ on", { { ids::profileOn, profileOn ? 0.0f : 1.0f } });
+            break;
+        case Part::manualLight: setParams (proc, manualOn ? "Manual EQ off" : "Manual EQ on", { { ids::manualOn, manualOn ? 0.0f : 1.0f } }); break;
+        case Part::profile: view.setProfileTab (true); break;
+        case Part::manual:  view.setProfileTab (false); break;
+        case Part::none: break;
+    }
+    repaint();
+}
+
+//==============================================================================
+EqStepper::EqStepper (StAgProcessor& p, ViewState& v) : proc (p), view (v)
+{
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    setTooltip ("Steps through the bands from low to high");
+    tick();
+}
+
+void EqStepper::tick()
+{
+    const int b = view.band(), n = eqbands::count (proc);
+    if (b == band && n == count) return;
+    band = b;
+    count = n;
+    repaint();
+}
+
+void EqStepper::paint (juce::Graphics& g)
+{
+    const auto& t = st::Theme::get();
+    const float y = 11.2f, mid = (float) getWidth() * 0.5f;
+    for (int side : { -1, 1 })
+    {
+        const bool possible = count > (band >= 0 ? 1 : 0);
+        juce::Path p;
+        const float x = mid + 12.6f * (float) side;
+        p.startNewSubPath (x - 1.9f * (float) side, y - 3.7f);
+        p.lineTo (x + 1.9f * (float) side, y);
+        p.lineTo (x - 1.9f * (float) side, y + 3.7f);
+        g.setColour (! possible ? t.textFaint.withAlpha (0.35f) : over == side ? juce::Colours::white : t.text.withAlpha (0.85f));
+        g.strokePath (p, juce::PathStrokeType (1.35f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    g.setFont (st::fonts::semibold (12.8f));
+    g.setColour (band >= 0 ? t.text : t.textFaint);
+    g.drawText (band >= 0 ? juce::String (band + 1) : juce::String::charToString ((juce::juce_wchar) 0x2013), juce::Rectangle<float> (16.0f, 20.0f).withCentre ({ mid, y }), juce::Justification::centred, false);
+}
+
+void EqStepper::mouseMove (const juce::MouseEvent& e)
+{
+    const int side = e.position.x < (float) getWidth() * 0.5f ? -1 : 1;
+    if (side != over) { over = side; repaint(); }
+}
+
+void EqStepper::mouseDown (const juce::MouseEvent& e)
+{
+    if (! e.mods.isPopupMenu()) step (e.position.x < (float) getWidth() * 0.5f ? -1 : 1);
+}
+
+void EqStepper::step (int by)
+{
+    const auto bands = eqbands::inOrder (proc);
+    if (bands.isEmpty()) return;
+    const int now = bands.indexOf (view.band()), n = bands.size();
+    view.setBand (bands[now < 0 ? (by > 0 ? 0 : n - 1) : (now + by + n) % n]);
+    tick();
+}
+
+//==============================================================================
+void EqNumber::paint (juce::Graphics& g)
+{
+    if (isTyping()) return;
+    const bool active = isMouseOver() || dragging;
+    g.setFont (st::fonts::semibold (12.2f));
+    g.setColour (active ? bright (colour, 0.5f) : colour);
+    g.drawText (valueText(), getLocalBounds().toFloat().withTrimmedLeft (4.6f), juce::Justification::centredLeft, false);
+}
+
+//==============================================================================
+namespace
+{
+    // the well lies at (0.9, 0.4) in its component, 20 Hz and 20 kHz at its ends
+    constexpr float rulerLeft = 0.1f, rulerWidth = 352.1f;
+    const juce::Rectangle<float> rulerWell { 0.9f, 0.4f, 350.7f, 30.7f };
+    constexpr float rulerMiddle = 8.8f;
+}
+
+EqScale::EqScale (StAgProcessor& p, int band)
+    : ParameterControl (p.param (ids::band (band, "freq")), &p.undoManager), qParam (p.param (ids::band (band, "q"))),
+      qAttachment (qParam, [this] (float v) { q = v; repaint(); }, &p.undoManager)
+{
+    qAttachment.sendInitialUpdate();
+    setTooltip (" ");
+}
+
+EqScale::~EqScale() { end (wheel); }
+
+juce::String EqScale::getTooltip()
+{
+    if (drag != Zone::none) return {};
+    return over == Zone::low || over == Zone::high ? "Q: drag a grip to make the band narrower or wider. Double-click types it"
+                                                   : "Frequency of the band: drag it along, wheel nudges, double-click types it";
+}
+
+float EqScale::xForHz (float hz) const noexcept { return rulerLeft + rulerWidth * std::log (hz / 20.0f) / std::log (1000.0f); }
+
+float EqScale::gripX (int side) const noexcept
+{
+    const float x = xForHz (param.convertFrom0to1 (normValue));
+    const float half = juce::jmax (6.4f, st::FrequencyScale::halfWidthOctaves (q) * rulerWidth / std::log2 (1000.0f));      // never on top of each other
+    return juce::jlimit (rulerWell.getX() + 4.6f, rulerWell.getRight() - 4.6f, x + (float) side * half);
+}
+
+EqScale::Zone EqScale::zoneAt (juce::Point<float> p) const
+{
+    if (! rulerWell.contains (p)) return Zone::none;
+    if (qShown && p.y < 20.0f)
+    {
+        const float low = std::abs (p.x - gripX (-1)), high = std::abs (p.x - gripX (1));
+        if (juce::jmin (low, high) < 5.6f) return low < high ? Zone::low : Zone::high;
+    }
+    return Zone::ruler;
+}
+
+void EqScale::drawRuler (juce::Graphics& g)
+{
+    const auto& t = st::Theme::get();
+    style::paintWell (g, rulerWell, 7.4f);
+    for (int decade : { 10, 100, 1000, 10000 })
+        for (int k = 1; k < 10; ++k)
+        {
+            const int f = decade * k;
+            if (f < 30 || f > 10000) continue;
+            const bool named = k == 1 || k == 2 || k == 5;
+            const float x = xForHz ((float) f);
+            g.setColour (t.textDim.withAlpha (named ? 0.9f : 0.36f));
+            g.fillRect (juce::Rectangle<float> (x - 0.55f, 3.0f, 1.1f, named ? 9.2f : 5.6f));
+            if (! named) continue;
+            g.setFont (st::fonts::semibold (10.4f));
+            g.setColour (t.textDim);
+            g.drawText (f < 1000 ? juce::String (f) : juce::String (f / 1000) + "k", juce::Rectangle<float> (34.0f, 12.0f).withCentre ({ x, 23.6f }), juce::Justification::centred, false);
+        }
+}
+
+void EqScale::paint (juce::Graphics& g)
+{
+    // the ruler itself never changes: one picture per scale
+    const float scale = juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    if (ruler.isNull() || std::abs (scale - rulerScale) > 0.001f)
+    {
+        rulerScale = scale;
+        ruler = juce::Image (juce::Image::ARGB, juce::roundToInt ((float) getWidth() * scale), juce::roundToInt ((float) getHeight() * scale), true);
+        juce::Graphics into (ruler);
+        into.addTransform (juce::AffineTransform::scale (scale));
+        drawRuler (into);
+    }
+    g.setOpacity (1.0f);
+    g.drawImageTransformed (ruler, juce::AffineTransform::scale (1.0f / scale));
+
+    const float x = xForHz (param.convertFrom0to1 (normValue));
+    const auto ink = purple (0.3f);
+    if (qShown)
+    {
+        const float lo = gripX (-1), hi = gripX (1);
+        juce::Graphics::ScopedSaveState state (g);
+        juce::Path well;
+        well.addRoundedRectangle (rulerWell, 7.4f);
+        g.reduceClipRegion (well);
+        g.setColour (style::liveColour().withAlpha (over == Zone::ruler || drag == Zone::ruler ? 0.42f : 0.35f));
+        g.fillRoundedRectangle (juce::Rectangle<float>::leftTopRightBottom (lo, rulerWell.getY(), hi, 17.4f), 2.0f);
+    }
+    g.setColour (ink);
+    g.fillRoundedRectangle (juce::Rectangle<float> (2.1f, 14.6f).withCentre ({ x, rulerMiddle - 0.2f }), 1.05f);
+    if (valueEntry.isOpen() || ! qShown) return;
+    for (int side : { -1, 1 })
+    {
+        const bool lit = over == (side < 0 ? Zone::low : Zone::high) || drag == (side < 0 ? Zone::low : Zone::high);
+        const auto grip = juce::Rectangle<float> (7.4f, 15.0f).withCentre ({ gripX (side), rulerMiddle });
+        g.setColour (st::Theme::get().bg0.interpolatedWith (style::liveColour(), lit ? 0.35f : 0.12f));
+        g.fillRoundedRectangle (grip, 3.7f);
+        g.setColour (bright (ink, lit ? 0.6f : 0.25f));
+        g.drawRoundedRectangle (grip.reduced (0.55f), 3.15f, 1.1f);
+        g.fillRoundedRectangle (juce::Rectangle<float> (1.0f, 5.6f).withCentre (grip.getCentre()), 0.5f);
+    }
+}
+
+void EqScale::begin (Zone z)
+{
+    if (z == Zone::ruler) { beginEdit(); position = normValue; }
+    else if (z != Zone::none) qAttachment.beginGesture();
+}
+
+void EqScale::end (Zone z)
+{
+    if (z == Zone::ruler) endEdit();
+    else if (z != Zone::none) { qAttachment.endGesture(); nameUndoStep (qParam); }
+}
+
+void EqScale::tick (double dt)
+{
+    if (wheel != Zone::none && (wheelLeft -= dt) <= 0.0) end (std::exchange (wheel, Zone::none));
+}
+
+void EqScale::mouseMove (const juce::MouseEvent& e)
+{
+    const auto z = zoneAt (e.position);
+    if (z == over) return;
+    over = z;
+    setMouseCursor (z == Zone::none ? juce::MouseCursor::NormalCursor : z == Zone::ruler ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::LeftRightResizeCursor);
+    repaint();
+}
+
+void EqScale::mouseDown (const juce::MouseEvent& e)
+{
+    const auto z = zoneAt (e.position);
+    end (std::exchange (wheel, Zone::none));
+    if (z == Zone::none) return;
+    if (e.mods.isPopupMenu())
+    {
+        if (z == Zone::ruler) showContextMenu ({});
+        else showContextMenuFor (qParam, {}, {}, [this] { qAttachment.setValueAsCompleteGesture (qParam.convertFrom0to1 (qParam.getDefaultValue())); });
+        return;
+    }
+    if (e.mods.isAltDown() || e.mods.isCommandDown())
+    {
+        if (z == Zone::ruler) resetToDefault();
+        else qAttachment.setValueAsCompleteGesture (qParam.convertFrom0to1 (qParam.getDefaultValue()));
+        return;
+    }
+    drag = z;
+    last = e.position;
+    begin (z);
+    repaint();
+}
+
+void EqScale::mouseDrag (const juce::MouseEvent& e)
+{
+    if (drag == Zone::none) return;
+    const float dx = (e.position.x - last.x) * (e.mods.isShiftDown() ? 0.2f : 1.0f);
+    last = e.position;
+    if (drag == Zone::ruler)
+    {
+        position = juce::jlimit (0.0f, 1.0f, position + dx / rulerWidth);
+        setNormalisedDuringEdit (position);
+        return;
+    }
+    // the grip stays under the mouse; very narrow bands move a little slower, so that they stay easy to set
+    const float half = st::FrequencyScale::halfWidthOctaves (q), wide = half * rulerWidth / std::log2 (1000.0f);
+    const float outward = drag == Zone::low ? -dx : dx;
+    const float to = st::FrequencyScale::qForHalfWidth (half * std::exp (outward / juce::jmax (14.0f, wide)));
+    qAttachment.setValueAsPartOfGesture (qParam.getNormalisableRange().getRange().clipValue (to));
+}
+
+void EqScale::mouseUp (const juce::MouseEvent&)
+{
+    end (std::exchange (drag, Zone::none));
+    repaint();
+}
+
+void EqScale::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (e.mods.isAnyModifierKeyDown()) return;
+    const auto z = zoneAt (e.position);
+    end (std::exchange (drag, Zone::none));
+    const auto area = juce::Rectangle<int> (76, 20).withCentre ({ juce::jlimit (42, getWidth() - 42, juce::roundToInt (xForHz (param.convertFrom0to1 (normValue)))), 15 });
+    if (z == Zone::ruler) openValueEntry (area);
+    else if (z != Zone::none)
+        valueEntry.open (*this, area, "Q " + juce::String (q, 2), [this] (const juce::String& text)
+        {
+            if (const float v = text.retainCharacters (".0123456789").getFloatValue(); v > 0.0f) qAttachment.setValueAsCompleteGesture (qParam.getNormalisableRange().getRange().clipValue (v));
+        });
+    repaint();
+}
+
+void EqScale::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    const auto z = zoneAt (e.position);
+    const float turn = wheelOf (w) * (e.mods.isShiftDown() ? 0.25f : 1.0f);
+    if (z == Zone::none || drag != Zone::none || juce::exactlyEqual (turn, 0.0f)) return;
+    if (wheel == Zone::none || (wheel == Zone::ruler) != (z == Zone::ruler)) { end (wheel); wheel = z; begin (z); }
+    wheelLeft = 0.4;
+    if (z == Zone::ruler) { position = juce::jlimit (0.0f, 1.0f, position + turn * 0.05f); setNormalisedDuringEdit (position); }
+    else qAttachment.setValueAsPartOfGesture (qParam.getNormalisableRange().getRange().clipValue (q * std::exp2 (turn * 1.5f)));
+}
+
+//==============================================================================
+EqDial::EqDial (StAgProcessor& p, const juce::String& id, const juce::String& name, const juce::String& tooltip, float r)
+    : st::Knob (p.param (id), &p.undoManager, name), radius (r)
+{
+    setSize (Size::mini);                                // no caption of its own: the panel writes it
+    setLook (Look::glass);
+    setColour (style::liveColour());
+    setTooltip (tooltip);
+}
+
+juce::Rectangle<int> EqDial::entryArea() const
+{
+    const int w = juce::jmin (getWidth(), 54);
+    return juce::Rectangle<int> (w, 18).withCentre (getLocalBounds().getCentre());
+}
+
+void EqDial::arc (juce::Graphics& g, float r, float from, float to, float width)
+{
+    const auto c = getDialBounds().getCentre();
+    juce::Path p;
+    p.addCentredArc (c.x, c.y, r, r, 0.0f, juce::jmin (from, to), juce::jmax (from, to), true);
+    g.strokePath (p, juce::PathStrokeType (width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+void EqDial::paintFace (juce::Graphics& g, float r, bool hot)
+{
+    const auto box = juce::Rectangle<float> (2.0f * r, 2.0f * r).withCentre (getDialBounds().getCentre());
+    juce::Path face;
+    face.addEllipse (box);
+    style::fillFace (g, face, box, hot ? 0.05f : 0.0f);
+    g.setColour (st::Theme::get().silkOutline.brighter (hot ? 0.3f : 0.0f));
+    arc (g, r, -end, end, 1.0f);
+}
+
+void EqDial::paint (juce::Graphics& g)
+{
+    const auto& t = st::Theme::get();
+    const bool hot = isShowingValue();
+    const auto c = getDialBounds().getCentre();
+    paintFace (g, radius, hot);
+    const float at = radius - 4.3f, angle = end * (2.0f * normValue - 1.0f);
+    g.setColour (purple (hot ? 0.3f : 0.1f));
+    if (normValue < 0.004f) g.fillEllipse (juce::Rectangle<float> (2.6f, 2.6f).withCentre (c.getPointOnCircumference (at, -end)));
+    else arc (g, at, -end, angle, 2.1f);
+    if (valueEntry.isOpen()) return;
+    const float plain = param.convertFrom0to1 (normValue);
+    drawCentred (g, text ? text (plain) : param.getCurrentValueAsText(), c, textHeight, t.text, 2.0f * (at - 3.2f));
+}
+
+void EqDial::mouseDown (const juce::MouseEvent& e)
+{
+    if (! e.mods.isPopupMenu()) { st::Knob::mouseDown (e); return; }
+    showContextMenu ([this] (juce::PopupMenu& m)
+    {
+        m.addItem ("Enter value...", [safe = juce::Component::SafePointer<EqDial> (this)] { if (safe != nullptr) safe->openValueEntry (safe->entryArea()); });
+    });
+}
+
+void EqDial::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (! e.mods.isAnyModifierKeyDown()) openValueEntry (entryArea());
+}
+
+//==============================================================================
+namespace
+{
+    constexpr float gainOuter = 35.0f, gainRing = 29.5f, gainFace = 23.6f;
+}
+
+EqGainDial::EqGainDial (StAgProcessor& p, int band)
+    : EqDial (p, ids::band (band, "gain"), "Gain", "", gainFace), range (p.param (ids::band (band, "dyn_range")))
+{
+    setRecessed (true);
+    setBipolar (true);
+    setRimParameter (&range, "Range", false);
+    setRimStyle (RimStyle::range);
+    setTooltip (" ");
+}
+
+/** Small gains open up, so that a few dB are easy to see; the range of the dial stays +-24 dB. */
+float EqGainDial::angleOf (float db) noexcept { return (db < 0.0f ? -end : end) * std::pow (juce::jmin (1.0f, std::abs (db) / 24.0f), 0.72f); }
+
+bool EqGainDial::onRing (juce::Point<float> p) const
+{
+    const float R = getDialBounds().getWidth() * 0.5f, outer = R - juce::jmax (2.0f, 0.07f * R) - 1.5f;       // where st::Knob splits the two
+    return p.getDistanceFrom (getDialBounds().getCentre()) >= outer * 0.74f - 1.0f;
+}
+
+juce::String EqGainDial::getTooltip()
+{
+    if (isRimActive()) return "Dynamic range: how far the level of the guitar moves this band. Drag the ring: down = quieter when loud, up = louder when loud. Cmd-click clears it";
+    return "Gain of the band. Drag, double-click types it, Cmd-click resets it. The ring around it makes the band dynamic";
+}
+
+void EqGainDial::tick (float dynamicDb)
+{
+    if (std::abs (dynamicDb - moved) < 0.03f) return;
+    moved = dynamicDb;
+    repaint();
+}
+
+void EqGainDial::paint (juce::Graphics& g)
+{
+    const auto& t = st::Theme::get();
+    const auto c = getDialBounds().getCentre();
+    const bool hot = isShowingValue(), ringHot = isRimActive(), faceHot = hot && ! ringHot;
+    auto circle = [c] (float r) { return juce::Rectangle<float> (2.0f * r, 2.0f * r).withCentre (c); };
+
+    // the well the ring lies in
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff0a090c).withAlpha (0.5f), c.x, c.y, juce::Colour (0xff0a090c).withAlpha (0.3f), c.x, c.y + gainOuter, true));
+    g.fillEllipse (circle (gainOuter));
+    g.setColour (juce::Colours::white.withAlpha (ringHot ? 0.13f : 0.075f));
+    g.drawEllipse (circle (gainOuter - 0.3f), 0.7f);
+    g.setColour (juce::Colours::white.withAlpha (ringHot ? 0.125f : 0.085f));
+    arc (g, gainRing, -end, end, 5.2f);
+
+    const float gain = param.convertFrom0to1 (normValue), far = range.convertFrom0to1 (range.getValue());
+    const float from = angleOf (gain), to = juce::jlimit (-end, end, angleOf (juce::jlimit (-24.0f, 24.0f, gain + far)));
+    const bool moves = std::abs (far) > 0.05f;
+    if (moves)
+    {
+        juce::Path span;
+        span.addCentredArc (c.x, c.y, gainRing, gainRing, 0.0f, juce::jmin (from, to), juce::jmax (from, to), true);
+        g.setColour (style::liveColour().withAlpha (ringHot ? 0.75f : 0.6f));
+        g.strokePath (span, juce::PathStrokeType (5.2f, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
+        if (std::abs (moved) > 0.04f)
+        {
+            g.setColour (purple (0.32f));
+            arc (g, gainRing - 0.3f, from, juce::jlimit (-end, end, angleOf (juce::jlimit (-24.0f, 24.0f, gain + moved))), 2.6f);
+        }
+        g.setColour (t.text);
+        for (float a : { from, to }) g.drawLine (juce::Line<float> (c.getPointOnCircumference (gainRing - 3.5f, a), c.getPointOnCircumference (gainRing + 3.5f, a)), 1.35f);
+    }
+
+    paintFace (g, gainFace, faceHot);
+    g.setColour (bright (style::controlColour(), faceHot ? 0.5f : 0.1f));
+    const float at = gainFace - 4.9f;
+    if (std::abs (gain) < 0.05f) g.fillRoundedRectangle (juce::Rectangle<float> (1.9f, 5.0f).withCentre ({ c.x, c.y - at }), 0.95f);
+    else arc (g, at, 0.0f, from, 2.3f);
+
+    if (valueEntry.isOpen()) return;
+    drawCentred (g, signedValue (gain), moves || ringHot ? c.translated (0.0f, -2.0f) : c.translated (0.0f, 0.6f), 12.7f, t.text, 31.0f);
+    if (! moves && ! ringHot) return;
+    g.setFont (st::fonts::semibold (10.9f));
+    g.setColour (purple (ringHot ? 0.45f : 0.2f));
+    g.drawText (signedValue (far), juce::Rectangle<float> (36.0f, 12.0f).withCentre (c.translated (0.0f, 9.6f)), juce::Justification::centred, false);
+}
+
+void EqGainDial::setRange (float plain)
+{
+    range.beginChangeGesture();
+    range.setValueNotifyingHost (range.convertTo0to1 (range.getNormalisableRange().getRange().clipValue (plain)));
+    range.endChangeGesture();
+    repaint();
+}
+
+void EqGainDial::typeRange()
+{
+    valueEntry.open (*this, entryArea(), signedValue (range.convertFrom0to1 (range.getValue())).replaceCharacter ((juce::juce_wchar) 0x2212, '-') + " dB", [this] (const juce::String& text)
+    {
+        if (undo != nullptr) undo->beginNewTransaction ("Dynamic range");
+        setRange (st::params::parseDb (text.replaceCharacter ((juce::juce_wchar) 0x2212, '-')));
+    });
+    repaint();
+}
+
+void EqGainDial::mouseDown (const juce::MouseEvent& e)
+{
+    if (! onRing (e.position)) { EqDial::mouseDown (e); return; }
+    if (e.mods.isPopupMenu())
+    {
+        showContextMenuFor (range, [this] (juce::PopupMenu& m)
+        {
+            m.addItem ("Enter value...", [safe = juce::Component::SafePointer<EqGainDial> (this)] { if (safe != nullptr) safe->typeRange(); });
+        }, {}, [this] { if (undo != nullptr) undo->beginNewTransaction ("Clear dynamics"); setRange (0.0f); });
+        return;
+    }
+    if (e.mods.isCommandDown() || e.mods.isAltDown())
+    {
+        if (undo != nullptr) undo->beginNewTransaction ("Clear dynamics");
+        setRange (0.0f);
+        return;
+    }
+    st::Knob::mouseDown (e);
+}
+
+void EqGainDial::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (e.mods.isAnyModifierKeyDown()) return;
+    if (onRing (e.position)) typeRange();
+    else EqDial::mouseDoubleClick (e);
+}
+
+void EqGainDial::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    if (! onRing (e.position)) { st::Knob::mouseWheelMove (e, w); return; }
+    const float turn = wheelOf (w);
+    if (juce::exactlyEqual (turn, 0.0f)) return;
+    if (undo != nullptr) undo->beginNewTransaction ("Dynamic range");
+    setRange (range.convertFrom0to1 (range.getValue()) + (turn > 0.0f ? 1.0f : -1.0f) * juce::jmin (2.0f, 0.4f + std::abs (turn) * 2.0f) * (e.mods.isShiftDown() ? 0.2f : 1.0f));
+}
+
+//==============================================================================
+EqSlopeDial::EqSlopeDial (StAgProcessor& p, int band)
+    : EqDial (p, ids::band (band, "slope"), "Slope", "How steep the filter is. Drag or use the wheel", gainFace) {}
+
+void EqSlopeDial::paint (juce::Graphics& g)
+{
+    const auto& t = st::Theme::get();
+    const auto c = getDialBounds().getCentre();
+    const bool hot = isShowingValue();
+    const int index = juce::roundToInt (param.convertFrom0to1 (normValue)), most = slopeNames.size() - 1;
+    auto circle = [c] (float r) { return juce::Rectangle<float> (2.0f * r, 2.0f * r).withCentre (c); };
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff0a090c).withAlpha (0.5f), c.x, c.y, juce::Colour (0xff0a090c).withAlpha (0.3f), c.x, c.y + gainOuter, true));
+    g.fillEllipse (circle (gainOuter));
+    g.setColour (juce::Colours::white.withAlpha (0.075f));
+    g.drawEllipse (circle (gainOuter - 0.3f), 0.7f);
+    auto angle = [most] (int i) { return end * (2.0f * (float) i / (float) most - 1.0f); };
+    for (int i = 0; i <= most; ++i)
+    {
+        g.setColour (i <= index ? bright (style::controlColour(), hot ? 0.4f : 0.1f).withAlpha (i == index ? 1.0f : 0.6f) : juce::Colours::white.withAlpha (0.16f));
+        const float r = i == index ? 2.1f : 1.5f;
+        g.fillEllipse (juce::Rectangle<float> (2.0f * r, 2.0f * r).withCentre (c.getPointOnCircumference (gainRing, angle (i))));
+    }
+    paintFace (g, gainFace, hot);
+    g.setColour (bright (style::controlColour(), hot ? 0.5f : 0.1f));
+    if (index > 0) arc (g, gainFace - 4.9f, -end, angle (index), 2.3f);
+    else g.fillEllipse (juce::Rectangle<float> (2.6f, 2.6f).withCentre (c.getPointOnCircumference (gainFace - 4.9f, -end)));
+    if (valueEntry.isOpen()) return;
+    drawCentred (g, slopeNames[index].upToFirstOccurrenceOf (" ", false, false), c.translated (0.0f, -2.0f), 12.7f, t.text, 31.0f);
+    g.setFont (st::fonts::medium (9.2f));
+    g.setColour (t.textFaint);
+    g.drawText ("dB/oct", juce::Rectangle<float> (40.0f, 12.0f).withCentre (c.translated (0.0f, 8.6f)), juce::Justification::centred, false);
+}
+
+//==============================================================================
+EqThreshold::EqThreshold (StAgProcessor& p, int b) : ParameterControl (p.param (ids::band (b, "dyn_thresh")), &p.undoManager), proc (p), band (b)
+{
+    setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+    setTooltip ("Threshold: above it the dynamics of the band set in. Drag it by hand, double-click or A lets it find its own level");
+    automatic = isOn (proc, ids::band (band, "dyn_auto"));
+    shown = param.convertFrom0to1 (normValue);
+}
+
+void EqThreshold::tick (float levelDb, float thresholdDb, double dt)
+{
+    const float y0 = yFor (level), h0 = yFor (shown);
+    level = juce::jmax (levelDb, level - 45.0f * (float) dt, -100.0f);
+    const bool was = automatic;
+    automatic = isOn (proc, ids::band (band, "dyn_auto"));
+    const float wanted = automatic ? juce::jlimit (-80.0f, 0.0f, thresholdDb) : param.convertFrom0to1 (normValue);
+    shown += dragging ? wanted - shown : (wanted - shown) * (1.0f - std::exp (-16.0f * (float) dt));
+    if (was != automatic || std::abs (yFor (level) - y0) > 0.2f || std::abs (yFor (shown) - h0) > 0.1f) repaint();
+}
+
+void EqThreshold::paint (juce::Graphics& g)
+{
+    const auto& t = st::Theme::get();
+    const bool hot = isMouseOver() || dragging;
+    const float x = (float) getWidth() * 0.5f;
+    const auto track = juce::Rectangle<float> (5.4f, (float) getHeight() - 4.0f).withCentre ({ x, (float) getHeight() * 0.5f });
+    g.setColour (juce::Colour (0xff050507).withAlpha (0.85f));
+    g.fillRoundedRectangle (track, 2.7f);
+    if (const float y = yFor (level); level > -79.0f && y < track.getBottom() - 1.0f)
+    {
+        const auto fill = track.withTop (juce::jmin (y, track.getBottom() - 5.4f));
+        g.setGradientFill (juce::ColourGradient (t.spectrum.withAlpha (0.92f), 0.0f, fill.getY(), t.spectrum.withAlpha (0.3f), 0.0f, track.getBottom(), false));
+        g.fillRoundedRectangle (fill, 2.7f);
+    }
+    const auto handle = juce::Rectangle<float> (14.2f, 6.2f).withCentre ({ x, handleY() });
+    g.setColour (st::Theme::get().bg1.interpolatedWith (style::liveColour(), hot ? 0.4f : 0.22f));
+    g.fillRoundedRectangle (handle, 3.1f);
+    g.setColour (purple (hot ? 0.65f : 0.35f));
+    g.drawRoundedRectangle (handle.reduced (0.55f), 2.55f, 1.1f);
+}
+
+void EqThreshold::setAutomatic (bool b)
+{
+    auto& a = proc.param (ids::band (band, "dyn_auto"));
+    if ((a.getValue() > 0.5f) != b) { a.beginChangeGesture(); a.setValueNotifyingHost (b ? 1.0f : 0.0f); a.endChangeGesture(); }
+    automatic = b;
+    repaint();
+}
+
+void EqThreshold::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu()) { showContextMenu ({}); return; }
+    if (e.mods.isAltDown() || e.mods.isCommandDown())
+    {
+        const EqStep step (proc, "Auto threshold");
+        setAutomatic (true);
+        return;
+    }
+    dragging = true;
+    held = shown;
+    lastY = e.position.y;
+}
+
+void EqThreshold::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! dragging) return;
+    if (! gestureActive)
+    {
+        if (std::abs (e.position.y - lastY) < 1.0f) return;
+        beginEdit();                                     // from where it is, also when it had found that place by itself
+        setAutomatic (false);
+    }
+    held = juce::jlimit (-80.0f, 0.0f, held - (e.position.y - lastY) * 80.0f / ((float) getHeight() - 8.0f) * (e.mods.isShiftDown() ? 0.2f : 1.0f));
+    lastY = e.position.y;
+    setNormalisedDuringEdit (param.convertTo0to1 (held));
+    shown = held;
+    repaint();
+}
+
+void EqThreshold::mouseUp (const juce::MouseEvent&)
+{
+    if (! dragging) return;
+    dragging = false;
+    if (gestureActive) endEdit();
+    repaint();
+}
+
+void EqThreshold::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (e.mods.isAnyModifierKeyDown()) return;
+    dragging = false;
+    if (gestureActive) endEdit();
+    const EqStep step (proc, "Auto threshold");
+    setAutomatic (true);
+}
+
+void EqThreshold::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    const float turn = wheelOf (w);
+    if (dragging || juce::exactlyEqual (turn, 0.0f)) return;
+    const float to = juce::jlimit (-80.0f, 0.0f, shown + turn * (e.mods.isShiftDown() ? 3.0f : 14.0f));
+    beginEdit();
+    setAutomatic (false);
+    setNormalisedDuringEdit (param.convertTo0to1 (to));
+    endEdit();
+    shown = to;
+}
+
+//==============================================================================
+void paintGlyph (juce::Graphics& g, EqGlyph glyph, juce::Point<float> c, juce::Colour colour)
+{
+    using Icon = st::icons::Icon;
+    const auto box = juce::Rectangle<float> (16.4f, 16.4f).withCentre (c);
+    if (glyph == EqGlyph::power)  { st::icons::draw (g, Icon::power, box.translated (0.0f, -0.2f), colour, 1.2f); return; }
+    if (glyph == EqGlyph::close)  { st::icons::draw (g, Icon::close, box, colour, 1.2f); return; }
+    if (glyph == EqGlyph::listen) { st::icons::draw (g, Icon::headphones, box.reduced (0.9f), colour, 1.2f); return; }
+    juce::Path p;
+    auto line = [&] (float x0, float y0, float x1, float y1) { p.startNewSubPath (c.x + x0, c.y + y0); p.lineTo (c.x + x1, c.y + y1); };
+    if (glyph == EqGlyph::spectral)
+    {
+        line (-4.5f, 3.9f, -4.5f, 0.9f);
+        line (-1.5f, 3.9f, -1.5f, -3.6f);
+        line (1.5f, 3.9f, 1.5f, -1.4f);
+        line (4.5f, 3.9f, 4.5f, -3.0f);
+    }
+    else if (glyph == EqGlyph::tilt)
+    {
+        line (-4.5f, -4.6f, 4.5f, -4.6f);
+        line (0.0f, 4.8f, 0.0f, -1.9f);
+        p.startNewSubPath (c.x - 3.1f, c.y + 1.0f);
+        p.lineTo (c.x, c.y - 2.1f);
+        p.lineTo (c.x + 3.1f, c.y + 1.0f);
+    }
+    else
+    {
+        line (0.0f, 4.6f, 0.0f, -0.1f);
+        p.startNewSubPath (c.x - 3.6f, c.y - 4.7f);
+        p.lineTo (c.x, c.y - 0.1f);
+        p.lineTo (c.x + 3.6f, c.y - 4.7f);
+    }
+    g.setColour (colour);
+    g.strokePath (p, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+EqButton::EqButton (EqGlyph x, const juce::String& tooltip) : glyph (x)
+{
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    setTooltip (tooltip);
+}
+
+void EqButton::setLit (bool b) { lit.setTarget (b ? 1.0f : 0.0f); }
+
+void EqButton::paint (juce::Graphics& g)
+{
+    const auto& t = st::Theme::get();
+    const bool hot = isMouseOver();
+    const auto quiet = hot ? t.text : t.textDim, on = purple (hot ? 0.45f : 0.12f);
+    paintGlyph (g, glyph, getLocalBounds().toFloat().getCentre(), quiet.interpolatedWith (on, lit.current));
+}
+
+void EqButton::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu()) return;
+    down = true;
+    if (onHold) onHold (true);
+    repaint();
+}
+
+void EqButton::mouseUp (const juce::MouseEvent& e)
+{
+    if (! std::exchange (down, false)) return;
+    if (onHold) onHold (false);
+    if (onClick && getLocalBounds().contains (e.getPosition())) onClick();
+    repaint();
+}
+
+//==============================================================================
+EqAuto::EqAuto (StAgProcessor& p, int band) : ParameterControl (p.param (ids::band (band, "dyn_auto")), &p.undoManager)
+{
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    setTooltip ("Automatic threshold: follows how loud you play");
+}
+
+void EqAuto::paint (juce::Graphics& g)
+{
+    const bool on = normValue >= 0.5f, hot = isMouseOver();
+    const auto box = juce::Rectangle<float> (14.2f, 12.8f).withCentre (getLocalBounds().toFloat().getCentre());
+    g.setColour (on ? style::liveColour().withAlpha (hot ? 0.45f : 0.33f) : juce::Colours::white.withAlpha (hot ? 0.1f : 0.04f));
+    g.fillRoundedRectangle (box, 4.0f);
+    g.setColour (on ? style::liveColour().withAlpha (0.8f) : juce::Colours::white.withAlpha (hot ? 0.26f : 0.15f));
+    g.drawRoundedRectangle (box.reduced (0.4f), 3.6f, 0.8f);
+    g.setFont (st::fonts::bold (10.2f));
+    g.setColour (on ? st::Theme::get().text : st::Theme::get().textFaint);
+    g.drawText ("A", box.translated (0.0f, 0.1f), juce::Justification::centred, false);
+}
+
+void EqAuto::mouseUp (const juce::MouseEvent& e)
+{
+    if (! getLocalBounds().contains (e.getPosition())) return;
+    if (e.mods.isPopupMenu()) { showContextMenu ({}); return; }
+    setNormalisedAsGesture (normValue >= 0.5f ? 0.0f : 1.0f);
+}
+
+//==============================================================================
+EqChoice::EqChoice (StAgProcessor& p, int b, bool shape)
+    : ParameterControl (p.param (ids::band (b, shape ? "shape" : "place")), &p.undoManager), proc (p), band (b), forShape (shape)
+{
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    setTooltip (shape ? "Shape of the band" : "Where the band works: on both channels, left, right, the middle or the sides");
+}
+
+void EqChoice::paint (juce::Graphics& g)
+{
+    const auto& t = st::Theme::get();
+    const auto r = getLocalBounds().toFloat().reduced (0.2f, 0.1f);
+    const bool hot = isMouseOver();
+    paintEqField (g, r, hot);
+    const float y = r.getCentreY();
+    const auto ink = purple (hot ? 0.3f : 0.1f);
+    if (forShape)
+    {
+        g.setColour (ink);
+        g.strokePath (eqbands::shapeGlyph ((Shape) index(), juce::Rectangle<float> (12.2f, 6.8f).withCentre ({ r.getX() + 14.0f, y })),
+                      juce::PathStrokeType (1.35f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    else eqbands::paintPlacement (g, (Placement) index(), { r.getX() + 14.2f, y }, ink);
+    const auto name = forShape ? shapeNames[index()] : placementNames[index()];
+    const auto area = r.withTrimmedLeft (forShape ? 26.0f : 26.4f).withTrimmedRight (16.5f);
+    float height = 11.9f;
+    const float w = st::fonts::stringWidth (st::fonts::semibold (height), name);
+    if (w > area.getWidth()) height *= area.getWidth() / w;                     // "Band Pass", "High Shelf"
+    g.setFont (st::fonts::semibold (height));
+    g.setColour (t.text);
+    g.drawText (name, area.withWidth (area.getWidth() + 4.0f), juce::Justification::centredLeft, false);
+    style::paintChevron (g, { r.getRight() - 11.4f, y }, hot ? t.text : t.textDim, 7.8f);
+}
+
+void EqChoice::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu()) { showContextMenu ({}); return; }
+    st::showMenu (forShape ? eqbands::shapeMenu (proc, band, true) : eqbands::placementMenu (proc, band), this);
+}
+
+void EqChoice::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
+{
+    turned += wheelOf (w);
+    if (std::abs (turned) < 0.12f) return;
+    const int count = forShape ? shapeNames.size() : placementNames.size(), to = juce::jlimit (0, count - 1, index() + (turned > 0.0f ? -1 : 1));
+    turned = 0.0f;
+    if (to != index()) setNormalisedAsGesture (param.convertTo0to1 ((float) to));
+}
+
+//==============================================================================
+EqAmount::EqAmount (StAgProcessor& p)
+    : DragControl (p, ids::manualScale, "Scale", "Scale: all manual gains together. 100 = as set, 0 = flat, 200 = twice as much") {}
+
+void EqAmount::paint (juce::Graphics& g)
+{
+    const auto& t = st::Theme::get();
+    const auto r = getLocalBounds().toFloat().reduced (0.2f, 0.1f);
+    const bool hot = isMouseOver() || dragging;
+    g.setColour (juce::Colour (0xff0a090c).withAlpha (0.55f));
+    g.fillRoundedRectangle (r, 7.6f);
+    {
+        const juce::Graphics::ScopedSaveState clipped (g);
+        juce::Path shape;
+        shape.addRoundedRectangle (r, 7.6f);
+        g.reduceClipRegion (shape);
+        const auto fill = r.withWidth (r.getWidth() * normValue);
+        g.setColour (colour.withAlpha (hot ? 0.2f : 0.155f));
+        g.fillRect (fill);
+        g.setColour (bright (colour, 0.1f));
+        g.fillRect (fill.withTop (r.getBottom() - 1.8f));
+    }
+    g.setColour (juce::Colours::white.withAlpha (hot ? 0.17f : 0.08f));
+    g.drawRoundedRectangle (r.reduced (0.35f), 7.25f, 0.7f);
+    if (isTyping()) return;
+    const auto small = st::fonts::semibold (11.1f), big = st::fonts::semibold (11.9f);
+    const auto value = juce::String (juce::roundToInt (param.convertFrom0to1 (normValue)));
+    const float name = st::fonts::stringWidth (small, "Scale"), number = st::fonts::stringWidth (big, value), x = r.getCentreX() - 0.5f * (name + 2.8f + number);
+    g.setFont (small);
+    g.setColour (hot ? t.text : t.textDim);
+    g.drawText ("Scale", juce::Rectangle<float> (x, r.getY(), name + 2.0f, r.getHeight()), juce::Justification::centredLeft, false);
+    g.setFont (big);
+    g.setColour (t.text);
+    g.drawText (value, juce::Rectangle<float> (x + name + 2.8f, r.getY(), number + 2.0f, r.getHeight()), juce::Justification::centredLeft, false);
+}
+
+} // namespace stag
