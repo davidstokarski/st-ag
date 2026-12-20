@@ -134,9 +134,9 @@ void ModuleCard::paintFace (juce::Graphics& g) const
     const float o = openness, shown = eq != nullptr ? 1.0f - smoothstep (o / 0.6f) : 1.0f;
     if (shown > 0.01f)
     {
-        g.setFont (st::fonts::semibold (mix (10.6f, 14.4f, o)));
+        g.setFont (st::fonts::semibold (mix (10.6f, 12.9f, o)));
         g.setColour (t.text.withAlpha (shown));
-        g.drawText (moduleName (module), juce::Rectangle<float> (r.getX() + mix (6.0f, 10.4f, o), r.getY() + mix (16.5f, 18.0f, o) - 10.0f, 90.0f, 20.0f), juce::Justification::centredLeft, false);
+        g.drawText (moduleName (module), juce::Rectangle<float> (r.getX() + mix (6.0f, 10.4f, o), r.getY() + mix (16.5f, 17.3f, o) - 10.0f, 90.0f, 20.0f), juce::Justification::centredLeft, false);
     }
     if (hover || lifted)
     {
