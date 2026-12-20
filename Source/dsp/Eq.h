@@ -20,12 +20,14 @@ public:
 
     Profile profile;
 
-    /** Listening aids of the editor: one band alone (-1 = off), or what triggers its dynamics. */
+    /** Listening aids of the editor: one band alone (-1 = off), or what triggers its dynamics. soloBand says which band,
+        soloTrigger what of it: what it works on (for a cut: what it takes away), or what its dynamics listen to. */
     std::atomic<int> soloBand { -1 };
     std::atomic<bool> soloTrigger { false };
 
     // For the displays (any thread, no allocation)
-    /** Response of a band in dB; dynDb is added to its gain. */
+    /** Response of a band in dB; dynDb is added to its gain (before the scale). Whether the band is used or on isn't asked.
+        Remembers its last designs per thread, so a curve costs one design and then a few nanoseconds per point. */
     static float bandDb (const BandParams&, float scale, float dynDb, double sampleRate, float hz) noexcept;
     /** What the dynamics of a band do right now (dB added to its gain; spectral bands: the average over the band). */
     float dynamicDb (int band) const noexcept;
