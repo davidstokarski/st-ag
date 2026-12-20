@@ -39,14 +39,14 @@ Body::Tone Body::design (const BodyParams& p) noexcept
     t.db[honk]  = p.guitar.pluggedIn ? (p.guitar.strings == GuitarStrings::nylon ? -3.5f : -5.0f) * a : 0.0f;
     // Amount at 0 = nothing happens; Warmth is there in full soon after
     const float warmth = juce::jlimit (-1.0f, 1.0f, p.warmth) * juce::jmin (1.0f, a * 8.0f) * (p.guitar.pluggedIn ? 1.0f : 0.75f);
-    t.db[warmLow]  = 4.5f * warmth;
-    t.db[warmHigh] = -2.0f * warmth;
+    t.db[warmLow]  = 3.5f * warmth;
+    t.db[warmHigh] = -1.3f * warmth;
 
     // as loud as before
     float before = 0.0f, after = 0.0f;
     for (int i = 0; i < 36; ++i)
     {
-        const float hz = 60.0f * std::exp2 ((float) i * 0.22f), w = sound::loudnessWeight (hz) * hz;
+        const float hz = 60.0f * std::exp2 ((float) i * 0.22f), w = sound::loudnessWeight (hz) * hz * std::pow (10.0f, 0.1f * sound::hump (hz, 2500.0f, 1.2f, -0.9f));    // (a little less of the honk: half way to a dark pickup)
         float h = 1.0f;
         for (int f = 0; f < warmHigh; ++f) if (std::abs (t.db[(size_t) f]) > 0.01f) h *= bellPower (hz, t.hz[(size_t) f], qs[f], t.db[(size_t) f]);
         h *= std::pow (10.0f, 0.1f * sound::step (hz, t.hz[warmHigh], 1.0f, t.db[warmHigh]));
@@ -86,11 +86,11 @@ void Body::prepare (double sampleRate)
 {
     fs = sampleRate;
     glide = onePoleCoeff (14.0, fs / kStep);
-    every = juce::jmax (1, juce::roundToInt (fs / 3000.0));
+    every = juce::jmax (1, juce::roundToInt (fs / 6000.0));
     const double rate = fs / every;
     for (auto* g : { &guard1, &guard2 }) g->prepare (1);
-    guard1.setParameters (BiquadType::lowPass, fs, 900.0, 0.5412);
-    guard2.setParameters (BiquadType::lowPass, fs, 900.0, 1.3066);
+    guard1.setParameters (BiquadType::lowPass, fs, 1700.0, 0.5412);
+    guard2.setParameters (BiquadType::lowPass, fs, 1700.0, 1.3066);
     for (int b = 0; b < numBands; ++b)
     {
         const auto c = BiquadCoeffs::design (BiquadType::bandPass, rate, bandHz (b), 6.0);
@@ -199,16 +199,18 @@ void Body::listen (const float* const* x, int n, float boom) noexcept
         }
     }
 
-    // A note booms when one band holds more than everything else of the note together
+    // A note booms when one band holds much more than everything else of the note together. Higher notes have fewer overtones
+    // down here, so they may stand out a little more.
     const float steps = (float) n / (float) every;
-    for (auto& r : rings)
+    for (int b = 0; b < numBands; ++b)
     {
+        auto& r = rings[(size_t) b];
         float want = 0.0f;
         if (boom > 0.0f && total > 1.0e-7f)
         {
             const float rest = juce::jmax (1.0e-9f, total - r.power);
-            const float over = powerToDb (r.power / rest) - (6.0f - 8.0f * boom);
-            if (over > 0.0f) want = -juce::jmin (4.0f + 9.0f * boom, 0.75f * over);
+            const float over = powerToDb (r.power / rest) - (10.0f - 5.5f * boom + 0.6f * (float) b);
+            if (over > 0.0f) want = -juce::jmin (12.0f * boom, 0.9f * over);
         }
         const float c = want < r.db ? attack : release;
         r.db += juce::jmin (1.0f, c * steps) * (want - r.db);
