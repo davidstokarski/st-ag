@@ -20,6 +20,13 @@ namespace
         g.fillRoundedRectangle (x - 0.5f * w, top, w, h, 0.5f * w);
     }
 
+    /** The same, collected: marks of one colour are filled together, at a fraction of the cost. */
+    void mark (juce::Path& into, float x, float y0, float y1, float w)
+    {
+        const float top = juce::jmin (y0, y1), h = juce::jmax (w, std::abs (y1 - y0));
+        into.addRoundedRectangle (x - 0.5f * w, top, w, h, 0.5f * w);
+    }
+
     /** Irregular, but always the same: what keeps rows of marks from looking like a ruler. */
     float vary (int i) { static constexpr float v[] = { 0.36f, 0.1f, 0.74f, 0.28f, 0.6f, 0.18f, 0.06f, 0.92f, 1.0f, 0.44f, 0.66f, 0.02f, 0.5f }; return v[i % 13]; }
 
@@ -202,15 +209,21 @@ void Miniature::paintNoise (juce::Graphics& g, juce::Rectangle<float> r) const
     const float k = weight(), x0 = r.getX() + 7.6f, pitch = (r.getWidth() - 15.2f) / (float) (n - 1), ground = r.getBottom() - 6.4f * k;
     const float high = juce::jlimit (0.0f, 1.0f, (p.thresholdDb + 90.0f) / 70.0f);
     const float line = ground - (6.0f + 14.0f * high) * k, room = line - (r.getY() + 9.0f);
+    juce::Path noise, tones, dashes;
     for (int i = 0; i < n; ++i)
     {
         const float x = x0 + pitch * (float) i, hiss = ground - (ground - line) * (0.56f + 0.28f * vary (i));
-        mark (g, x, ground, hiss, 1.9f * k, resting.withAlpha (1.0f - 0.55f * p.amount * p.amount));
+        mark (noise, x, ground, hiss, 1.9f * k);
         const float tone = lit ? barHeight (i) : 0.28f + 0.5f * vary (i + 4);
-        if (tone > 0.03f) mark (g, x, hiss - 1.9f * k, line - 2.0f - tone * room, 1.9f * k, warm());
+        if (tone > 0.03f) mark (tones, x, hiss - 1.9f * k, line - 2.0f - tone * room, 1.9f * k);
     }
+    g.setColour (resting.withAlpha (1.0f - 0.55f * p.amount * p.amount));
+    g.fillPath (noise);
+    g.setColour (warm());
+    g.fillPath (tones);
+    for (float x = x0 - 2.0f; x < r.getRight() - 6.8f; x += 4.45f) dashes.addRoundedRectangle (x, line - 0.55f, 2.2f, 1.1f, 0.55f);
     g.setColour (purple().withAlpha (0.35f + 0.5f * juce::jmin (1.0f, p.amount * 4.0f)));
-    for (float x = x0 - 2.0f; x < r.getRight() - 6.8f; x += 4.45f) g.fillRoundedRectangle (x, line - 0.55f, 2.2f, 1.1f, 0.55f);
+    g.fillPath (dashes);
 }
 
 /** Bars of the range squeaks live in. What is caught lights up, the part that is taken away stays as a shadow above it. */
@@ -219,6 +232,7 @@ void Miniature::paintSqueak (juce::Graphics& g, juce::Rectangle<float> r) const
     const auto p = proc.readSettings().squeak;
     const int n = numBars();
     const float k = weight(), x0 = r.getX() + 8.3f, pitch = (r.getWidth() - 16.6f) / (float) (n - 1), ground = r.getBottom() - 6.4f * k, room = ground - r.getY() - 9.0f;
+    juce::Path in, out;                         // bars that caught nothing, in the range and outside it
     for (int i = 0; i < n; ++i)
     {
         const float x = x0 + pitch * (float) i, hz = barHz (i);
@@ -227,8 +241,13 @@ void Miniature::paintSqueak (juce::Graphics& g, juce::Rectangle<float> r) const
         const float height = juce::jmax (0.05f, lit ? barHeight (i) : 0.75f - 0.55f * (float) i / (float) n + 0.12f * vary (i));
         const float top = ground - room * height, caught = juce::jlimit (0.0f, 1.0f, taken / 3.0f);
         if (taken > 0.3f) mark (g, x, ground, juce::jmax (r.getY() + 5.0f, top - room * taken / 34.0f), 2.4f * k, purple().withAlpha (0.36f * caught));
-        mark (g, x, ground, top, 2.4f * k, grey.withMultipliedAlpha (inside ? 1.0f : 0.5f).interpolatedWith (purple(), caught));
+        if (caught > 0.0f) mark (g, x, ground, top, 2.4f * k, grey.withMultipliedAlpha (inside ? 1.0f : 0.5f).interpolatedWith (purple(), caught));
+        else mark (inside ? in : out, x, ground, top, 2.4f * k);
     }
+    g.setColour (grey);
+    g.fillPath (in);
+    g.setColour (grey.withMultipliedAlpha (0.5f));
+    g.fillPath (out);
 }
 
 /** The guitar from above. Its rings open with the notes the body answers to. */
