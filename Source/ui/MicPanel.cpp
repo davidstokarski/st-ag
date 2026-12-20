@@ -6,7 +6,6 @@ namespace stag
 namespace
 {
     constexpr int kLeft = 14, kWidth = 196;
-    juce::Colour softPurple() { return style::liveColour().interpolatedWith (juce::Colours::white, 0.25f); }
 }
 
 void BlendSlider::paint (juce::Graphics& g)

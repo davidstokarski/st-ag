@@ -8,6 +8,9 @@ namespace stag
     kMaxChunk samples), the displays use the same structs for their curves. Amounts are 0..1 unless a unit is named. */
 constexpr int kMaxChunk = 64;
 
+// The comparisons below are meant exactly: they tell whether anything at all changed (e.g. for a new design of the mics).
+JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE ("-Wfloat-equal")
+
 struct GuitarInfo
 {
     GuitarShape shape = GuitarShape::dreadnought;
@@ -113,5 +116,7 @@ struct PeakTap
     void push (float p) noexcept { if (p > value.load (std::memory_order_relaxed)) value.store (p, std::memory_order_relaxed); }
     float read() noexcept { return value.exchange (0.0f); }
 };
+
+JUCE_END_IGNORE_WARNINGS_GCC_LIKE
 
 } // namespace stag
