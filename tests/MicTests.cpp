@@ -849,6 +849,152 @@ static test::Suite bodyBoom ("mics: tame boom", []
     test::check (deepest < -5.0f && std::abs (at110 - 110.0f) < 15.0f, "what is shown");
 });
 
+//==============================================================================
+namespace
+{
+/** A finger sliding along a wound string: noise rings through narrow resonances whose pitch glides (the windings pass under
+    the finger faster or slower), with their overtones, swelling and dying away within a fifth of a second. */
+std::vector<float> squeakSound (double fs, double seconds, std::vector<double> at, double level, juce::Random& rng, double from = 2600.0, double to = 1500.0)
+{
+    std::vector<float> y ((size_t) (fs * seconds), 0.0f);
+    for (double t0 : at)
+    {
+        st::dsp::Svf a, b, c;
+        for (auto* f : { &a, &b, &c }) f->prepare (fs, 1);
+        const int length = (int) (0.18 * fs);
+        for (int i = 0; i < length && (size_t) i + (size_t) (t0 * fs) < y.size(); ++i)
+        {
+            const double t = i / (double) length, hz = from * std::pow (to / from, t);
+            a.setParameters (st::dsp::SvfMode::bandPass, hz, 18.0);
+            b.setParameters (st::dsp::SvfMode::bandPass, 2.0 * hz, 18.0);
+            c.setParameters (st::dsp::SvfMode::bandPass, 3.0 * hz, 18.0);
+            const float noise = (rng.nextFloat() * 2.0f - 1.0f) * (float) std::sqrt (fs / 48000.0);      // the same density at any rate
+            const double env = std::sin (juce::MathConstants<double>::pi * std::pow (t, 0.6)) * (0.8 + 0.2 * std::sin (90.0 * t));
+            y[(size_t) i + (size_t) (t0 * fs)] += (float) (level * env * (a.processSample (0, noise) + 0.6 * b.processSample (0, noise) + 0.3 * c.processSample (0, noise)));
+        }
+    }
+    return y;
+}
+
+/** Picking, strumming and harmonics that ring: what Squeak must leave alone. */
+Buffer squeakFreeGuitar (double fs, double seconds)
+{
+    PickupGuitar g (fs, seconds);
+    const double notes[] = { 82.4, 110.0, 146.8, 196.0, 246.9, 329.6, 440.0, 659.3 };
+    double t = 0.05;
+    for (int k = 0; k < 8; ++k, t += 0.22) g.pluck (t, notes[k], k % 3 == 0 ? 0.35 : 0.12, 2.5, 0.12 + 0.03 * k);                // picked, hard and soft
+    for (int k = 0; k < 3; ++k, t += 0.4) for (int s = 0; s < 6; ++s) g.pluck (t + 0.012 * s, notes[s], 0.25, 2.0);        // strums
+    for (int k = 0; k < 3; ++k, t += 0.5) g.pluck (t, notes[k] * 2.0, 0.08, 3.0, 0.5);                                       // harmonics: only even partials
+    return g.sound();
+}
+}
+
+static test::Suite squeakTest ("mics: squeak", []
+{
+    for (double fs : { 48000.0, 96000.0 })
+    {
+        // plucks and strums alone; then the same kind of playing with a slide to each next chord, while the last one still rings
+        const auto plucks = squeakFreeGuitar (fs, 5.2);
+        const double seconds = 5.0;
+        PickupGuitar g (fs, seconds);
+        const double chords[2][6] = { { 82.4, 123.5, 164.8, 207.7, 246.9, 329.6 }, { 110.0, 164.8, 220.0, 277.2, 329.6, 440.0 } };
+        std::vector<double> times;
+        for (int k = 0; k < 6; ++k)
+        {
+            const double t = 0.05 + 0.8 * k;
+            if (k % 2 == 0) for (int s = 0; s < 6; ++s) g.pluck (t + 0.011 * s, chords[k / 2 % 2][s], 0.2, 2.0);
+            else g.pluck (t, chords[k / 2 % 2][k % 6], 0.25, 2.0);
+            times.push_back (t + 0.45);
+        }
+        const auto played = g.sound();
+        juce::Random rng (3);
+        const auto squeaks = squeakSound (fs, seconds, times, 0.5, rng, 3000.0, 1700.0);
+        auto withSqueaks = played;
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < played.getNumSamples(); ++i) withSqueaks.addSample (c, i, squeaks[(size_t) i]);
+        if (fs < 50000.0) std::cout << "  peaks: playing " << juce::String (juce::Decibels::gainToDecibels (played.getMagnitude (0, 0, played.getNumSamples())), 1) << " dB, squeaks " << juce::String (juce::Decibels::gainToDecibels (both (squeaks).getMagnitude (0, 0, played.getNumSamples())), 1) << " dB" << std::endl;
+
+        auto run = [fs] (Buffer b, float amount, float sense = 0.5f, bool listen = false)
+        {
+            SqueakParams p;
+            p.amount = amount;
+            p.sense = sense;
+            p.listen = listen;
+            Squeak s;
+            s.prepare (fs);
+            chunks (b, [&] (float* const* x, int n, int) { s.process (x, n, p); });
+            return b;
+        };
+        // plucks alone: within half a dB, also right after each attack
+        const auto same = run (plucks, 1.0f, 0.7f);
+        double worst = 0.0, where = 0.0;
+        for (int from = 0; from + 2048 < plucks.getNumSamples(); from += 1024)
+        {
+            const Spectrum a (plucks, 0, fs, from, 2048, true), b (same, 0, fs, from, 2048, true);
+            const double level = 10.0 * std::log10 (a.power (100.0, 12000.0) + 1e-20);
+            for (double hz = 1600.0; hz < 9000.0; hz *= 1.26)
+                if (10.0 * std::log10 (a.power (hz / 1.12, hz * 1.12) + 1e-20) > level - 30.0)
+                    if (const double d = b.db (hz, 0.33) - a.db (hz, 0.33); std::abs (d) > std::abs (worst)) { worst = d; where = from / fs; }
+        }
+        std::cout << "  " << juce::roundToInt (fs) << " Hz: plucks, strums, harmonics change by " << juce::String (worst, 2) << " dB at worst (" << juce::String (where, 2) << " s)";
+        test::check (std::abs (worst) < 0.5, "Squeak changes plucks by " + juce::String (worst, 2) + " dB at " + juce::String (where, 2) + " s");
+
+        // the squeaks: what comes out minus what the plucks alone give
+        for (float amount : { 1.0f, 0.5f })
+        {
+            const auto out = run (withSqueaks, amount);
+            const auto alone = run (played, amount);
+            // in the range, during each squeak: how much more there is than the playing alone gives (before and after)
+            double before = 0.0, after = 0.0;
+            for (double t : times)
+            {
+                const int from = (int) (t * fs), length = (int) (0.18 * fs);
+                auto energy = [&] (const Buffer& b) { return Spectrum (b, 0, fs, from, length).power (1500.0, 9500.0); };
+                const double e0 = energy (withSqueaks) - energy (played), e1 = juce::jmax (0.0, energy (out) - energy (alone));
+                before += e0;
+                after += e1;
+            }
+            const double d = 10.0 * std::log10 (after / before + 1.0e-6);
+            std::cout << ", squeaks at " << juce::roundToInt (amount * 100) << " %: " << juce::String (d, 1) << " dB";
+            test::check (amount > 0.9f ? d < -10.0 : (d < -4.0 && d > -11.0), "squeaks at amount " + juce::String (amount) + " come down by " + juce::String (d, 1) + " dB");
+        }
+        std::cout << std::endl;
+    }
+
+    // listen = what is taken away; amount 0 = untouched; the display shows what happens
+    const double fs = 48000.0;
+    juce::Random rng (5);
+    const auto squeaks = squeakSound (fs, 1.0, { 0.3 }, 0.1, rng);
+    const auto in = both (squeaks);
+    SqueakParams p;
+    p.amount = 1.0f;
+    p.listen = true;
+    Squeak s;
+    s.prepare (fs);
+    auto heard = in;
+    float deepest = 0.0f, hz = 0.0f, shown = 0.0f;
+    chunks (heard, [&] (float* const* x, int n, int at)
+    {
+        s.process (x, n, p);
+        if (s.reductionDb.load() < deepest) { deepest = s.reductionDb.load(); hz = s.reductionHz.load(); shown = s.responseDb (hz); }
+        juce::ignoreUnused (at);
+    });
+    auto alone = in;
+    p.listen = false;
+    { Squeak t; t.prepare (fs); chunks (alone, [&] (float* const* x, int n, int) { t.process (x, n, p); }); }
+    float most = 0.0f;
+    for (int i = 0; i < in.getNumSamples(); ++i) most = juce::jmax (most, std::abs (heard.getSample (0, i) - (in.getSample (0, i) - alone.getSample (0, i))));
+    test::check (most < 1.0e-6f, "listen is not what is taken away: " + juce::String (most));
+    std::cout << "  shown: " << juce::String (deepest, 1) << " dB at " << juce::roundToInt (hz) << " Hz, curve there " << juce::String (shown, 1) << " dB" << std::endl;
+    // the bells sit in a row, so where one is deepest its neighbours add to it
+    test::check (deepest < -6.0f && hz > 1400.0f && hz < 3000.0f && shown <= deepest + 0.1f && shown > 3.0f * deepest && s.responseDb (300.0f) > -0.5f, "what is shown");
+    p.amount = 0.0f;
+    auto untouched = in;
+    { Squeak t; t.prepare (fs); chunks (untouched, [&] (float* const* x, int n, int) { t.process (x, n, p); }); }
+    int wrong = 0;
+    for (int i = 0; i < in.getNumSamples(); ++i) wrong += juce::exactlyEqual (in.getSample (0, i), untouched.getSample (0, i)) ? 0 : 1;
+    test::check (wrong == 0, "amount 0 changes " + juce::String (wrong) + " samples");
+});
+
 static test::Suite dump ("mics: dump", []
 {
     const auto dir = dumpFolder();
@@ -869,7 +1015,7 @@ static test::Suite dump ("mics: dump", []
         const float hz = 20.0f * std::pow (1000.0f, (float) i / 200.0f);
         csv << hz;
         for (int m = 0; m < (int) MicModel::count; ++m) csv << "," << VirtualMics::modelDb ((MicModel) m, hz);
-        for (auto& p : places) { MicParams q; q.model = p.m; q.x = p.x; q.y = p.y; q.distanceCm = p.d; q.angle = p.a; csv << "," << VirtualMics::placedDb (q, hz); }
+        for (auto& where : places) { MicParams q; q.model = where.m; q.x = where.x; q.y = where.y; q.distanceCm = where.d; q.angle = where.a; csv << "," << VirtualMics::placedDb (q, hz); }
         for (float w : { 0.0f, 1.0f, -1.0f }) { b.warmth = w; csv << "," << Body::responseDb (b, 48000.0, hz); }
         csv << "\n";
     }
