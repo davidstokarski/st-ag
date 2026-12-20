@@ -193,7 +193,7 @@ void writeWav (const juce::File& f, const Buffer& b, double fs)
 }
 }
 
-static test::Suite micLatency ("mics: no latency, off is off", []
+static test::Suite micLatency ("mics: no latency and off is off", []
 {
     for (double fs : { 44100.0, 48000.0, 96000.0, 192000.0 })
     {
@@ -434,7 +434,7 @@ static test::Suite micPlaces ("mics: places on the guitar", []
     test::check (late[1] > late[0] + 3.0, "more reflections from afar");
 });
 
-static test::Suite micHonk ("mics: the honk is gone, nothing rings on", []
+static test::Suite micHonk ("mics: the honk is gone and nothing rings on", []
 {
     const double fs = 48000.0;
     auto honk = [fs] (const Buffer& b, int from, int length) { const Spectrum s (b, 0, fs, from, length, true); return 10.0 * std::log10 (s.power (1200.0, 3000.0) / s.power (150.0, 600.0)); };
@@ -693,7 +693,7 @@ template <typename F> double cpuPercent (const Buffer& sound, double fs, F&& f)
 }
 }
 
-static test::Suite micCost ("mics: cost, no memory traffic", []
+static test::Suite micCost ("mics: cost and memory", []
 {
     for (double fs : { 48000.0, 192000.0 })
     {
@@ -1139,7 +1139,7 @@ static test::Suite tunerPlaying ("mics: tuner while tuning", []
     }
 });
 
-static test::Suite tunerQuiet ("mics: tuner stays quiet on silence, noise and chords", []
+static test::Suite tunerQuiet ("mics: tuner shows nothing for silence or noise or chords", []
 {
     for (double fs : { 44100.0, 48000.0, 96000.0 })
     {
@@ -1195,6 +1195,102 @@ static test::Suite tunerQuiet ("mics: tuner stays quiet on silence, noise and ch
         for (size_t i = 0; i < log.readings.size(); ++i)
             if (log.times[i] > 2.6 && log.times[i] < 3.6) { ++all; a2 += log.readings[i].note == 45 ? 1 : 0; }
         test::check (a2 == all, "after a chord, A2 is read " + juce::String (a2) + " of " + juce::String (all) + " times");
+    }
+});
+
+//==============================================================================
+static test::Suite effectsStress ("mics: body squeak tuner under stress", []
+{
+    juce::Random rng (33);
+    for (double fs : { 44100.0, 48000.0, 96000.0, 192000.0 })
+    {
+        Body body;
+        Squeak squeak;
+        Tuner tuner;
+        body.prepare (fs);
+        squeak.prepare (fs);
+        tuner.prepare (fs);
+        BodyParams bp;
+        SqueakParams sp;
+        float top = 0.0f;
+        bool finite = true, readable = true;
+        const int rounds = fs > 100000.0 ? 1500 : 3000;
+        for (int k = 0; k < rounds; ++k)
+        {
+            Buffer b (2, 1 + rng.nextInt (64));
+            const int kind = k / 40 % 6;                              // silence, noise, DC, next to nothing, broken samples, loud
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                    b.setSample (c, i, kind == 0 ? 0.0f : kind == 1 ? rng.nextFloat() * 2.0f - 1.0f : kind == 2 ? 0.9f : kind == 3 ? 1.0e-38f
+                                     : kind == 4 ? (rng.nextInt (50) == 0 ? (rng.nextBool() ? std::numeric_limits<float>::quiet_NaN() : std::numeric_limits<float>::infinity()) : 0.1f)
+                                     : 4.0f * std::sin ((float) (k * 64 + i) * 0.05f));
+            if (rng.nextInt (8) == 0)
+            {
+                const GuitarInfo g { (GuitarShape) rng.nextInt (5), (GuitarStrings) rng.nextInt (3), (GuitarStyle) rng.nextInt (3), rng.nextBool() };
+                bp = { rng.nextInt (6) > 0, rng.nextFloat(), rng.nextFloat(), rng.nextFloat() * 2.0f - 1.0f, rng.nextFloat(), g };
+                sp = { rng.nextInt (6) > 0, rng.nextInt (5) == 0, rng.nextFloat(), rng.nextFloat(), juce::jmap (rng.nextFloat(), 200.0f, 6000.0f), juce::jmap (rng.nextFloat(), 2000.0f, 20000.0f), g };
+            }
+            if (rng.nextInt (200) == 0) { body.reset(); squeak.reset(); tuner.reset(); }
+            float* x[2] { b.getWritePointer (0), b.getWritePointer (1) };
+            tuner.process (x, b.getNumSamples(), juce::jmap (rng.nextFloat(), 380.0f, 500.0f));
+            body.process (x, b.getNumSamples(), bp);
+            squeak.process (x, b.getNumSamples(), sp);
+            const auto r = tuner.read();
+            readable = readable && (r.note == -1 || (r.note >= 30 && r.note <= 90 && std::abs (r.cents) <= 50.0f));
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                {
+                    finite = finite && std::isfinite (b.getSample (c, i));
+                    if (std::isfinite (b.getSample (c, i))) top = juce::jmax (top, std::abs (b.getSample (c, i)));
+                }
+            readable = readable && std::isfinite (body.boomDb.load()) && std::isfinite (squeak.reductionDb.load()) && std::isfinite (squeak.responseDb (2000.0f));
+        }
+        test::check (finite, "broken samples get through at " + juce::String (fs));
+        test::check (top < 12.0f, "peak under stress at " + juce::String (fs) + ": " + juce::String (top));
+        test::check (readable, "what is shown goes wrong at " + juce::String (fs));
+    }
+});
+
+static test::Suite effectsCost ("mics: body squeak tuner cost and memory", []
+{
+    for (double fs : { 48000.0, 192000.0 })
+    {
+        const auto sound = pickupSound (fs, 2.0);
+        Body body;
+        Squeak squeak;
+        Tuner tuner;
+        body.prepare (fs);
+        squeak.prepare (fs);
+        tuner.prepare (fs);
+        BodyParams bp;
+        bp.amount = 0.6f;
+        bp.warmth = 0.3f;
+        bp.boom = 0.5f;
+        SqueakParams sp;
+        sp.amount = 0.7f;
+        double each[3] {};
+        each[0] = cpuPercent (sound, fs, [&] (float* const* x, int n, int) { body.process (x, n, bp); });
+        each[1] = cpuPercent (sound, fs, [&] (float* const* x, int n, int) { squeak.process (x, n, sp); });
+        each[2] = cpuPercent (sound, fs, [&] (float* const* x, int n, int) { tuner.process (x, n, 440.0f); });
+        int touched = 0;
+        {
+            auto b = sound;
+            const MemoryWatch watch;
+            chunks (b, [&] (float* const* x, int n, int at)
+            {
+                bp.size = (float) at / (float) b.getNumSamples();
+                sp.highHz = 6000.0f + 6000.0f * (float) at / (float) b.getNumSamples();
+                tuner.process (x, n, 440.0f);
+                body.process (x, n, bp);
+                squeak.process (x, n, sp);
+            });
+            touched = MemoryWatch::count;
+        }
+        const double all = each[0] + each[1] + each[2];
+        std::cout << "  " << juce::roundToInt (fs) << " Hz: body " << juce::String (each[0], 2) << " %, squeak " << juce::String (each[1], 2) << " %, tuner "
+                  << juce::String (each[2], 2) << " %, together " << juce::String (all, 2) << " % of a core" << std::endl;
+        test::check (touched == 0, "the audio thread touches memory " + juce::String (touched) + " times");
+        test::check (all < (fs > 100000.0 ? 6.0 : 1.5), "too expensive: " + juce::String (all, 2) + " %");
     }
 });
 
