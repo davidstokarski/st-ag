@@ -33,7 +33,7 @@ namespace
         o.numDisplayPoints = 64;
         o.minHz = 60.0f;
         o.maxHz = 14000.0f;
-        o.slopeDbPerOct = 3.0f;
+        o.slopeDbPerOct = 0.6f;
         o.releaseDbPerSec = 26.0f;         // calm: marks, not a measuring tool
         o.attack = 0.3f;
         o.smoothingPasses = 0;
@@ -62,7 +62,7 @@ void CardFeed::tick (double dt)
     spectrum.update (dt);
     compressor.update (dt);
     float sum = 0.0f;
-    for (float hz : { 98.0f, 123.0f, 155.0f, 196.0f, 247.0f }) sum += 0.2f * juce::jlimit (0.0f, 1.0f, (levelAt (hz) + 60.0f) / 45.0f);
+    for (float hz : { 98.0f, 123.0f, 155.0f, 196.0f, 247.0f }) sum += 0.2f * juce::jlimit (0.0f, 1.0f, (levelAt (hz) + 58.0f) / 40.0f);
     ease (resonance, sum, 12.0f, 2.6f);
     ease (mid, norm (e.widen.mid.read(), -48.0f, -6.0f), 18.0f, 3.5f);
     ease (side, norm (e.widen.side.read(), -54.0f, -12.0f), 18.0f, 3.5f);
@@ -96,7 +96,9 @@ float Miniature::barHz (int i) const
 float Miniature::barHeight (int i) const
 {
     const bool noise = module == ModuleId::deNoise;
-    return juce::jlimit (0.0f, 1.0f, (feed.levelAt (barHz (i)) + (noise ? 74.0f : 78.0f)) / (noise ? 58.0f : 56.0f));
+    // single notes stand out a little more than they measure: the bars are a picture, not a scale
+    const float hz = barHz (i), here = feed.levelAt (hz), around = 0.5f * (feed.levelAt (hz * 0.8f) + feed.levelAt (hz * 1.25f));
+    return juce::jlimit (0.0f, 1.0f, (here + 0.7f * (here - around) + (noise ? 68.0f : 72.0f)) / 44.0f);
 }
 
 void Miniature::describe (std::vector<float>& s) const
@@ -234,7 +236,7 @@ void Miniature::paintBody (juce::Graphics& g, juce::Rectangle<float> r) const
 {
     const auto p = proc.readSettings().body;
     const float k = weight(), breath = lit ? feed.resonance * (0.25f + 0.75f * p.amount) : 0.0f, boom = lit ? juce::jlimit (0.0f, 1.0f, -proc.getEngine().body.boomDb.load() / 9.0f) : 0.0f;
-    const float unit = juce::jmin (0.837f * r.getWidth(), r.getHeight() * 1.03f) * (0.94f + 0.12f * p.size);
+    const float unit = juce::jmin (0.81f * r.getWidth(), r.getHeight() * 1.0f) * (0.94f + 0.12f * p.size);
     const juce::Point<float> middle (r.getCentreX(), r.getCentreY());
     auto ring = [&] (float inset)
     {
