@@ -28,11 +28,11 @@ private:
     struct Slot
     {
         std::array<std::vector<float>, numMics> head;        // the first P samples
-        std::array<std::vector<float>, numMics> spectra;     // [partition][re: P + 1, im: P + 1], from the second partition on
+        std::array<std::vector<float>, numMics> spectra;     // [partition], packed as st::dsp::RealFft does, from the second partition on
         MicBalance balance;
     };
     int P = 0, parts = 0, stride = 0, fadeLength = 1;
-    std::unique_ptr<juce::dsp::FFT> fftAudio, fftWriter;
+    std::unique_ptr<st::dsp::RealFft> fftAudio, fftWriter;
     std::array<Slot, 4> slots;
     std::atomic<int> shared { 2 };
     int writerSlot = 3, active = 0, previous = 1;

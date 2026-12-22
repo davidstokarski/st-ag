@@ -36,9 +36,10 @@ private:
     double rate = 8000.0;                       // of the analysis
     int frameLength = 2048, hop = 640, sinceHop = 0, stage = 0, minLag = 7, maxLag = 140;
     std::vector<float> ring, frame, work, window, smooth;
+    std::vector<float> specRe, specIm;          // a spectrum, packed as st::dsp::RealFft does
     std::vector<double> squares;
     int64_t written = 0;
-    std::unique_ptr<juce::dsp::FFT> fft;
+    std::unique_ptr<st::dsp::RealFft> fft;
 
     // one analysis
     float level = 0.0f, period = 0.0f, clarity = 0.0f, harmonic = 0.0f, stray = 1.0f;

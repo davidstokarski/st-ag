@@ -7,11 +7,11 @@ void MicConvolver::prepare (int partitionSize, int maxLength, int fadeSamples)
 {
     P = partitionSize;
     parts = juce::jmax (1, (maxLength + P - 1) / P - 1);
-    stride = 2 * (P + 1);
+    stride = 2 * P;
     fadeLength = juce::jmax (1, (fadeSamples + P - 1) / P) * P;
     const int order = juce::roundToInt (std::log2 (2.0 * P));
-    fftAudio = std::make_unique<juce::dsp::FFT> (order);
-    fftWriter = std::make_unique<juce::dsp::FFT> (order);
+    fftAudio = std::make_unique<st::dsp::RealFft> (order);
+    fftWriter = std::make_unique<st::dsp::RealFft> (order);
     for (auto& s : slots)
         for (size_t m = 0; m < numMics; ++m)
         {
@@ -24,8 +24,8 @@ void MicConvolver::prepare (int partitionSize, int maxLength, int fadeSamples)
     history.assign ((size_t) (2 * P), 0.0f);
     past.assign ((size_t) (parts * stride), 0.0f);
     for (auto* t : { &tail, &tailBefore }) for (auto& v : *t) v.assign ((size_t) P, 0.0f);
-    work.assign ((size_t) (4 * P), 0.0f);
-    writerWork.assign ((size_t) (4 * P), 0.0f);
+    work.assign ((size_t) (2 * P), 0.0f);
+    writerWork.assign ((size_t) (2 * P), 0.0f);
     sum.assign ((size_t) stride, 0.0f);
     newest = fill = fadeLeft = 0;
 }
@@ -52,9 +52,8 @@ void MicConvolver::write (const std::array<std::vector<float>, numMics>& irs, co
             std::fill (writerWork.begin(), writerWork.end(), 0.0f);
             const int start = (p + 1) * P, n = juce::jmin (P, (int) ir.size() - start);
             for (int i = 0; i < n; ++i) writerWork[(size_t) i] = ir[(size_t) (start + i)];
-            fftWriter->performRealOnlyForwardTransform (writerWork.data(), true);
             float* r = slot.spectra[m].data() + p * stride;
-            for (int k = 0; k <= P; ++k) { r[k] = writerWork[(size_t) (2 * k)]; r[P + 1 + k] = writerWork[(size_t) (2 * k + 1)]; }
+            fftWriter->forward (writerWork.data(), r, r + P);
         }
     }
     slot.balance = b;
@@ -118,11 +117,8 @@ void MicConvolver::process (const float* in, float* const* out, int n) noexcept
 void MicConvolver::nextPartition() noexcept
 {
     newest = newest + 1 == parts ? 0 : newest + 1;
-    std::copy (history.begin(), history.end(), work.begin());
-    std::fill (work.begin() + 2 * P, work.end(), 0.0f);
-    fftAudio->performRealOnlyForwardTransform (work.data(), true);
     float* x = past.data() + newest * stride;
-    for (int k = 0; k <= P; ++k) { x[k] = work[(size_t) (2 * k)]; x[P + 1 + k] = work[(size_t) (2 * k + 1)]; }
+    fftAudio->forward (history.data(), x, x + P);
     std::copy (history.begin() + P, history.end(), history.begin());
 
     makeTail (slots[(size_t) active], tail);
@@ -131,28 +127,21 @@ void MicConvolver::nextPartition() noexcept
 
 void MicConvolver::makeTail (const Slot& slot, Tails& late) noexcept
 {
-    const int half = P + 1;
     for (size_t mic = 0; mic < numMics; ++mic)
     {
         std::fill (sum.begin(), sum.end(), 0.0f);
-        float* __restrict yr = sum.data();
-        float* __restrict yi = sum.data() + half;
-        for (int p = 0; p < parts; ++p)
+        const float *x[32], *h[32];
+        for (int p = 0; p < parts;)
         {
-            const int at = newest - p < 0 ? newest - p + parts : newest - p;
-            const float* xr = past.data() + at * stride;
-            const float* xi = xr + half;
-            const float* hr = slot.spectra[mic].data() + p * stride;
-            const float* hi = hr + half;
-            for (int k = 0; k < half; ++k)
+            int count = 0;
+            for (; p < parts && count < 32; ++p, ++count)
             {
-                yr[k] += xr[k] * hr[k] - xi[k] * hi[k];
-                yi[k] += xr[k] * hi[k] + xi[k] * hr[k];
+                x[count] = past.data() + (newest - p < 0 ? newest - p + parts : newest - p) * stride;
+                h[count] = slot.spectra[mic].data() + p * stride;
             }
+            st::dsp::addSpectra (sum.data(), x, h, count, P);
         }
-        for (int k = 0; k <= P; ++k) { work[(size_t) (2 * k)] = yr[k]; work[(size_t) (2 * k + 1)] = yi[k]; }
-        for (int k = 1; k < P; ++k) { work[(size_t) (2 * (2 * P - k))] = yr[k]; work[(size_t) (2 * (2 * P - k) + 1)] = -yi[k]; }
-        fftAudio->performRealOnlyInverseTransform (work.data());
+        fftAudio->inverse (sum.data(), sum.data() + P, work.data());
         std::copy (work.begin() + P, work.begin() + 2 * P, late[mic].begin());
     }
 }

@@ -39,7 +39,8 @@ void Tuner::prepare (double sampleRate)
     // broad enough for the lag grid
     smooth.resize ((size_t) kFft / 2 + 1);
     for (int k = 0; k <= kFft / 2; ++k) smooth[(size_t) k] = (float) (1.0 / (1.0 + std::pow (k * rate / kFft / 1200.0, 8.0)));
-    fft = std::make_unique<juce::dsp::FFT> (kFftOrder);
+    fft = std::make_unique<RealFft> (kFftOrder);
+    for (auto* v : { &specRe, &specIm }) v->assign ((size_t) kFft / 2, 0.0f);
     reset();
 }
 
@@ -115,18 +116,20 @@ void Tuner::analyseStep() noexcept
             if (! (level > kGate)) { clarity = harmonic = 0.0f; stage = 5; break; }
             std::fill (work.begin(), work.end(), 0.0f);
             std::copy_n (frame.begin(), N, work.begin());
-            fft->performRealOnlyForwardTransform (work.data(), true);
-            for (int k = 0; k <= kFft / 2; ++k)
+            fft->forward (work.data(), specRe.data(), specIm.data());
+            const float dc = specRe[0], nyquist = specIm[0];
+            for (size_t k = 1; k < (size_t) kFft / 2; ++k)
             {
-                const float re = work[(size_t) (2 * k)], im = work[(size_t) (2 * k + 1)];
-                work[(size_t) (2 * k)] = (re * re + im * im) * smooth[(size_t) k];
-                work[(size_t) (2 * k + 1)] = 0.0f;
+                specRe[k] = (specRe[k] * specRe[k] + specIm[k] * specIm[k]) * smooth[k];
+                specIm[k] = 0.0f;
             }
+            specRe[0] = dc * dc * smooth[0];
+            specIm[0] = nyquist * nyquist * smooth[(size_t) kFft / 2];
             stage = 2;
             break;
         }
         case 2:
-            fft->performRealOnlyInverseTransform (work.data());          // the autocorrelation, in work[0 .. kFft)
+            fft->inverse (specRe.data(), specIm.data(), work.data());    // the autocorrelation, in work[0 .. kFft)
             stage = 3;
             break;
         case 3:
@@ -206,9 +209,11 @@ void Tuner::measureHarmonicity() noexcept
     const int N = frameLength;
     std::fill (work.begin(), work.begin() + kFft, 0.0f);
     for (int j = 0; j < N; ++j) work[(size_t) j] = frame[(size_t) j] * window[(size_t) j];
-    fft->performRealOnlyForwardTransform (work.data(), true);
-    float* p = work.data();                                             // power by bin, in place (bin k from 2k and 2k+1)
-    for (int k = 0; k <= kFft / 2; ++k) p[k] = work[(size_t) (2 * k)] * work[(size_t) (2 * k)] + work[(size_t) (2 * k + 1)] * work[(size_t) (2 * k + 1)];
+    fft->forward (work.data(), specRe.data(), specIm.data());
+    float* p = work.data();                                             // power by bin
+    for (size_t k = 1; k < (size_t) kFft / 2; ++k) p[k] = specRe[k] * specRe[k] + specIm[k] * specIm[k];
+    p[0] = specRe[0] * specRe[0];
+    p[kFft / 2] = specIm[0] * specIm[0];
 
     const double binHz = rate / kFft, hz = rate / period;
     const int lo = (int) (0.6 * hz / binHz), hi = juce::jmin (kFft / 2 - 8, (int) (juce::jmin (12.5 * hz, 0.3 * rate) / binHz));
