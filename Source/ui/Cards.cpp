@@ -31,7 +31,7 @@ namespace
 
 //==============================================================================
 ModuleCard::ModuleCard (StAgProcessor& p, const CardFeed& feed, ModuleId m, std::unique_ptr<EqTile> tile)
-    : proc (p), module (m), power (p, moduleSwitch (m), {}, "Switches " + juce::String (moduleName (m)) + " on or off"), picture (p, feed, m),
+    : face (*this), inside (*this), proc (p), module (m), power (p, moduleSwitch (m), {}, "Switches " + juce::String (moduleName (m)) + " on or off"), picture (p, feed, m),
       amount (p, moduleAmount (m), amountLabel (m), amountTooltip (m)), eq (std::move (tile))
 {
     if (eq == nullptr) detail = std::make_unique<EffectDetail> (p, feed, m);

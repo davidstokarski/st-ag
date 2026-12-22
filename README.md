@@ -1,6 +1,63 @@
 # ST AG
 
-Everything an acoustic guitar needs in one window: say if it is plugged in or mic'd up, put virtual microphones in front of a pickup,
-and shape the sound with ten effects in any order. Part of the ST family, built on [st-shell](https://github.com/davidstokarski/st-shell).
+Everything an acoustic guitar needs in one window: say if it is plugged in or mic'd up, put virtual microphones in front of a
+pickup, and shape the sound with ten effects in any order. It is part of the ST family, built on [st-shell](https://github.com/davidstokarski/st-shell):
+the same header, presets, A/B, undo, multiview and design language as [ST EQ](https://github.com/davidstokarski/st-eq),
+[ST Comp](https://github.com/davidstokarski/st-comp), [ST Sat](https://github.com/davidstokarski/st-sat) and
+[ST Vox](https://github.com/davidstokarski/st-vox).
 
-In development. See [docs/SPEC.md](docs/SPEC.md).
+![ST AG](docs/screenshot.png)
+
+**Download (macOS 11 or later, Apple Silicon + Intel):**
+[ST-AG-macOS.zip](https://github.com/davidstokarski/st-ag/releases/latest/download/ST-AG-macOS.zip).
+Copy `ST AG.vst3` to `~/Library/Audio/Plug-Ins/VST3/` and `ST AG.component` to `~/Library/Audio/Plug-Ins/Components/`.
+The builds are ad-hoc signed. If macOS blocks them, run
+`xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"ST AG.vst3" ~/Library/Audio/Plug-Ins/Components/"ST AG.component"`.
+
+**Download (Windows, 64-bit):**
+[ST-AG-Windows.zip](https://github.com/davidstokarski/st-ag/releases/latest/download/ST-AG-Windows.zip).
+On Windows (64-bit, VST3), extract the zip and run `Install.cmd`, or copy `ST AG.vst3` to
+`C:\Program Files\Common Files\VST3\`. The builds aren't code-signed yet: if Windows warns you, choose More info, then Run anyway.
+
+## Quick start
+
+1. Put ST AG on the guitar track. A new instance changes nothing.
+2. At the top left, say how it was recorded: plugged in, or mic'd up. **Virtual Mics** only work on a plugged-in guitar.
+3. Set your guitar's shape, strings and playing style: the virtual mics and the effects adapt to them.
+4. Try a preset from **Start Here**, or switch effects on one by one. Click a card to open it, drag it to change the order.
+
+## Virtual mics
+
+Two microphones in front of the pickup, one on the strings and one on the body. Drag them on the picture of the guitar, choose
+between eight microphone types, and set distance, angle, level and pan. **Align phase** takes out the time between the
+two, and the slider blends the mics with the pickup. No latency.
+
+## Effects
+
+| Card | What it does |
+|---|---|
+| **De-Noise** | Takes hiss and hum out between and under the notes, as in [ST DN](https://github.com/davidstokarski/st-dn). |
+| **Squeak** | Turns down finger noise on the strings, only while it sounds. |
+| **Body** | Brings back the wood a pickup leaves out, with **Size**, **Warmth** and **Tame Boom**. |
+| **EQ** | **Profile** listens to your guitar and matches it to one of eight profiles; **Blend** and **Smooth** set how closely. **Manual** has eight bands with dynamics and depth on top of it. |
+| **Compress** | Smooth, Punch or Multi. |
+| **Saturate** | Tape, tube or edge. |
+| **Widen** | A wider guitar that holds up in mono. |
+| **Chorus**, **Delay**, **Reverb** | Delay: Analog, Tape or Clean. Reverb: Room, Plate or Hall. Delay and reverb can duck while you play. |
+
+An effect that is off gives back its input bit for bit. A **tuner** and an output **limiter** are built in.
+
+Gestures, as everywhere in the family: drag to change, Shift to drag finely, double-click to type a value, Cmd-click (Ctrl-click
+on Windows) to reset, right-click for the menu.
+
+## Build & test
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTAG_BUILD_TESTS=ON && cmake --build build
+./build/tests/StAgPluginTests_artefacts/Release/StAgPluginTests                          # every test
+./build/tests/StAgPluginTests_artefacts/Release/StAgPluginTests --snapshot /tmp/stag     # pictures of the window
+auval -v aufx Stag StAu
+```
+
+Uses `../st-shell` when it is checked out next to this repo, otherwise fetches it. Windows builds run on GitHub
+(`.github/workflows/windows.yml`). Release: `scripts/release.sh`. How it is built: [docs/SPEC.md](docs/SPEC.md).

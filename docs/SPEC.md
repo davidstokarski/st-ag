@@ -10,7 +10,6 @@ The microphones are called by type and number only (`micName`).
 
 ## Rules that hold everywhere
 - Read `../st-shell/CLAUDE.md`, and for anything on screen `../st-shell/docs/DESIGN.md` ("Silk style") and `docs/COMPONENTS.md` there.
-  ST AG needs the shell's branch `claude/silk-redesign`.
 - Two hues (`ui/Style.*`): warm white = what you set and what you hear, purple (`style::liveColour()`) = what the plug-in does
   and the active tab / the chosen mic. `Theme::danger` only for clipping. No hard-coded colours or fonts, no text in capitals.
 - Sentence-case labels, few of them. Nothing pops: things ease with the frame's `dt`. Repaint only what changed. A frame of the

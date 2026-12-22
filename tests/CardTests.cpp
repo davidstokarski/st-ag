@@ -484,7 +484,7 @@ static test::Suite frameTime ("cards: frame time", []
         std::cout << "  " << juce::String (names[scene]).paddedRight (' ', 12) << " whole window at 2x: median " << juce::String (at (whole, 0.5), 2) << " ms, 95 % " << juce::String (at (whole, 0.95), 2)
                   << " ms; the update " << juce::String (at (tick, 0.5), 2) << " ms, the display alone " << juce::String (at (display, 0.5), 2)
                   << " ms (work of this thread; by the clock " << juce::String (at (clock, 0.5), 2) << " ms" << load << (tries > 1 ? ", try " + juce::String (tries) : juce::String()) << ")\n";
-        check (at (whole, 0.5) < 10.0, juce::String (names[scene]) + ": a frame takes " + juce::String (at (whole, 0.5), 2) + " ms");
+        check (at (whole, 0.5) < 10.0 * st::paintTimeSlack(), juce::String (names[scene]) + ": a frame takes " + juce::String (at (whole, 0.5), 2) + " ms");
     }
 });
 

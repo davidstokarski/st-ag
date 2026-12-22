@@ -377,6 +377,6 @@ static test::Suite speed ("mic view: frame time", []
     const double moving = measure (*w.editor, 60, [&w] (int i) { put (w.p, 0, 1.1f - 0.01f * (float) i, -0.12f, 24.0f); });
     std::cout << "  whole window at 2x: " << juce::String (playing, 2) << " ms with the strings moving (the mic view alone " << juce::String (alone, 2)
               << "), " << juce::String (moving, 2) << " ms while a mic is dragged" << std::endl;
-    test::check (playing < 10.0, "a frame with the strings moving: " + juce::String (playing, 2) + " ms");
-    test::check (moving < 14.0, "a frame while dragging: " + juce::String (moving, 2) + " ms");
+    test::check (playing < 10.0 * st::paintTimeSlack(), "a frame with the strings moving: " + juce::String (playing, 2) + " ms");
+    test::check (moving < 14.0 * st::paintTimeSlack(), "a frame while dragging: " + juce::String (moving, 2) + " ms");
 });

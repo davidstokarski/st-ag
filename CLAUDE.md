@@ -3,9 +3,6 @@
 ST AG is the acoustic guitar plug-in of the ST family: source switch (plugged in / mic'd up), virtual microphones for a pickup, and ten
 effects as cards in any order. Built on the shared module in `../st-shell` (https://github.com/davidstokarski/st-shell).
 
-**It needs st-shell's branch `claude/silk-redesign` (the silk style) until that is merged into main.** CMake stops with a message on an
-older shell; pass `-DST_SHELL_DIR=<a checkout of that branch>`.
-
 Read first: [docs/SPEC.md](docs/SPEC.md) (what is built, where everything is, the rules), the pictures in `docs/design`, then the shell's
 `CLAUDE.md`, `docs/DESIGN.md` ("Silk style") and `docs/ARCHITECTURE.md`.
 

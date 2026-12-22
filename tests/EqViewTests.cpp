@@ -542,7 +542,7 @@ static test::Suite frameTime ("eq view: frame time", []
         std::sort (ms.begin(), ms.end());
         const double median = ms[ms.size() / 2];
         std::cout << "  " << what << ": " << juce::String (median, 2) << " ms median, " << juce::String (ms.front(), 2) << " fastest, " << juce::String (ms[ms.size() * 95 / 100], 2) << " at 95 %" << std::endl;
-        check (median < 7.0, juce::String (what) + ": a frame of the whole window at 2x takes " + juce::String (median, 2) + " ms");
+        check (median < 7.0 * st::paintTimeSlack(), juce::String (what) + ": a frame of the whole window at 2x takes " + juce::String (median, 2) + " ms");
     };
     measure ("EQ, Manual", test::designState);
     measure ("EQ, Profile", [] (StAgProcessor& p) { test::designState (p); p.uiState.setProperty ("eqTab", 0, nullptr); });

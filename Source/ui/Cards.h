@@ -49,7 +49,8 @@ private:
         explicit Face (const ModuleCard& c) : card (c) {}
         void paint (juce::Graphics& g) override { card.paintFace (g); }
         const ModuleCard& card;
-    } face { *this };
+    };
+    Face face;                                              // set in the constructor: MSVC takes *this for const in "{ *this }" here
 
     /** Passes on what happens on the components inside the card (the card's own events arrive anyway). */
     struct Inside : juce::MouseListener
@@ -61,7 +62,8 @@ private:
         void mouseEnter (const juce::MouseEvent& e) override { if (e.eventComponent != &card) card.mouseEnter (e); }
         void mouseExit (const juce::MouseEvent& e) override { if (e.eventComponent != &card) card.mouseExit (e); }
         ModuleCard& card;
-    } inside { *this };
+    };
+    Inside inside;
 
     /** What fades in or out (the open card's inside, the closed card's): one picture of it, drawn with less and less opacity.
         Fading the controls themselves would put all of them through a layer of their own on every frame. */
