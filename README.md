@@ -19,6 +19,11 @@ The builds are ad-hoc signed. If macOS blocks them, run
 On Windows (64-bit, VST3), extract the zip and run `Install.cmd`, or copy `ST AG.vst3` to
 `C:\Program Files\Common Files\VST3\`. The builds aren't code-signed yet: if Windows warns you, choose More info, then Run anyway.
 
+**Download (Linux, 64-bit):**
+[ST-AG-Linux.tar.gz](https://github.com/davidstokarski/st-ag/releases/latest/download/ST-AG-Linux.tar.gz).
+On Linux (64-bit Intel / AMD, VST3; Ubuntu 22.04, Debian 12, Fedora 36 or newer), extract the archive and run `./install.sh`,
+or copy `ST AG.vst3` to `~/.vst3/`.
+
 ## Quick start
 
 1. Put ST AG on the guitar track. A new instance changes nothing.
@@ -59,5 +64,5 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTAG_BUILD_TESTS=ON &&
 auval -v aufx Stag StAu
 ```
 
-Uses `../st-shell` when it is checked out next to this repo, otherwise fetches it. Windows builds run on GitHub
-(`.github/workflows/windows.yml`). Release: `scripts/release.sh`. How it is built: [docs/SPEC.md](docs/SPEC.md).
+Uses `../st-shell` when it is checked out next to this repo, otherwise fetches it. Windows and Linux builds run on GitHub
+(`.github/workflows`). Release: `scripts/release.sh`. How it is built: [docs/SPEC.md](docs/SPEC.md).
