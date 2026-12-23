@@ -41,7 +41,7 @@ two, and the slider blends the mics with the pickup. No latency.
 | **Body** | Brings back the wood a pickup leaves out, with **Size**, **Warmth** and **Tame Boom**. |
 | **EQ** | **Profile** listens to your guitar and matches it to one of eight profiles; **Blend** and **Smooth** set how closely. **Manual** has eight bands with dynamics and depth on top of it. |
 | **Compress** | Smooth, Punch or Multi. |
-| **Saturate** | Tape, tube or edge. |
+| **Saturate** | Tape and Tube (analog models: loud highs give way first on tape, tube grows even harmonics into the note) or Edge (firm). |
 | **Widen** | A wider guitar that holds up in mono. |
 | **Chorus**, **Delay**, **Reverb** | Delay: Analog, Tape or Clean. Reverb: Room, Plate or Hall. Delay and reverb can duck while you play. |
 
