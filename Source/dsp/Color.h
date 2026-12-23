@@ -4,8 +4,9 @@
 namespace stag
 {
 
-/** Saturation (oversampled, loudness compensated): Tape (soft, highs give way first), Tube (even harmonics), Edge (firm). The
-    latency is constant, on or off. */
+/** Saturation (oversampled, loudness compensated): Tape (a magnetic coating: loud highs give way first), Tube (a triode whose
+    resting point moves: even harmonics that grow into the note), Edge (firm, plain maths). Tape and Tube are the shell's analog
+    parts (st_shell/dsp/Analog.h). The latency is constant, on or off. */
 class Saturate
 {
 public:
@@ -21,17 +22,17 @@ private:
     struct Pole { double g = 0.0; std::array<double, 2> s {}; void set (double hz, double fs) noexcept; };
 
     // Only what the curve adds runs through the oversampling filters: the sound itself stays as it is, delayed.
-    struct Side { fx::HalfBand upA, upB, downB, downA; float held[2] {}; };
+    struct Side { fx::HalfBand upA, upB, downB, downA; float held[2] {}; st::dsp::analog::Colour colour; };
     std::array<Side, 2> sides;
     bool twice = true;                                   // 4x; from 88.2 kHz on 2x is as high
     st::dsp::DelayLine clean;
-    Pole split, emphasis, deEmphasis, dc;
+    Pole split, dc;
     double fs = 48000.0;
     int latency = 0;
     st::dsp::LinearSmoother mix, output { 1.0f };
     float drive = 0.0f, splitHz = 0.0f;
     float gain = 1.0f, level = 1.0f;                     // into the curve, and back
-    float typeFade = 1.0f, tape = 1.0f;
+    float typeFade = 1.0f;
     SatType type = SatType::tape;
     bool running = false, fresh = true;
 };

@@ -456,7 +456,8 @@ test::Suite sSaturate ("fx: saturation", []
             double mean = 0.0, off = 0.0;
             for (int i = 24000; i < 38400; ++i) mean += (wave.getSample (0, i) - Saturate::shape (type, drive, in.getSample (0, i - late))) / 14400.0;
             for (int i = 24000; i < 38400; ++i) off = juce::jmax (off, std::abs (wave.getSample (0, i) - Saturate::shape (type, drive, in.getSample (0, i - late)) - mean));
-            check (off < 0.12 * 0.2512, name + ": sound and drawn curve differ by " + num (off, 4));       // tape's own tone, tube without its DC
+            // tape's own tone; tube without its DC, and with a resting point that moves while it is driven
+            check (off < (type == SatType::tube ? 0.17 : 0.12) * 0.2512, name + ": sound and drawn curve differ by " + num (off, 4));
             check (dirt >= lastDirt - 0.01, name + ": more drive is more saturation (" + num (dirt) + " %)");
             lastDirt = dirt;
             line << num (100.0f * drive, 0) << "%: " << num (dirt, 1) << " % / " << num (change, 2) << " dB   ";

@@ -13,34 +13,20 @@ using fx::peakOf;
 namespace
 {
     constexpr int kSteps = 32;                 // of the drive in the table below
-    constexpr float kEmphasis = 0.7f;          // Tape: how much harder the highs hit the curve (+4.6 dB)
-    constexpr double kEmphasisHz = 3500.0;
 
     /** Level into the curve: at first far below its bend, at the end well beyond it. */
     inline float driveDb (float drive) noexcept { return -13.0f + 39.0f * std::pow (juce::jlimit (0.0f, 1.0f, drive), 0.7f); }
 
-    /** tanh within 2e-4, without a branch, so whole blocks run at once. */
-    inline float softClip (float x) noexcept
-    {
-        const float u = juce::jlimit (-4.97f, 4.97f, x), q = u * u;
-        return u * (135135.0f + q * (17325.0f + q * (378.0f + q))) / (135135.0f + q * (62370.0f + q * (3150.0f + q * 28.0f)));
-    }
-    /** Tube: where on its curve it rests. The further from the middle the more even harmonics; it moves there with the drive. */
-    struct Bias
-    {
-        float at, value, back;
-        explicit Bias (float drive) noexcept : at (0.42f * juce::jmin (1.0f, 3.0f * drive)), value (softClip (at)), back (1.0f / (0.85f * (1.0f - value * value))) {}
-    };
+    using analog::Colour;
+    constexpr Colour::Kind kindOf (SatType type) noexcept { return type == SatType::tube ? Colour::Kind::tube : Colour::Kind::tape; }
 
-    inline float tapeCurve (float u) noexcept { return softClip (u); }
-    inline float tubeCurve (float u, const Bias& b) noexcept { return (softClip (0.85f * u + b.at) - b.value) * b.back; }
     inline float edgeCurve (float u) noexcept
     {
         // straight to 0.35, then a round corner, and flat at 1
         const float a = std::abs (u), t = juce::jlimit (0.35f, 1.65f, a) - 0.35f;
         return std::copysign (juce::jmin (a, 1.65f) - t * t / 2.6f, u);
     }
-    inline float curve (SatType type, float u, const Bias& b) noexcept { return type == SatType::tape ? tapeCurve (u) : type == SatType::tube ? tubeCurve (u, b) : edgeCurve (u); }
+    inline float curve (SatType type, float u) noexcept { return type == SatType::edge ? edgeCurve (u) : Colour::shape (kindOf (type), u); }
 
     /** The gain that gives a guitar its loudness back, per type and drive. A plucked string spends most of its time far below
         its peaks: the table weighs the curve with how often a guitar at -26 dBFS is at which level. */
@@ -68,16 +54,17 @@ namespace
                 for (int d = 0; d <= kSteps; ++d)
                 {
                     const float g = dbToGain (driveDb ((float) d / kSteps));
-                    const Bias bias ((float) d / kSteps);
                     double mean = 0.0, out = 0.0;
                     for (size_t i = 0; i < x.size(); ++i)
                     {
-                        const double y = curve ((SatType) t, x[i] * g * scale, bias);
+                        const double y = curve ((SatType) t, x[i] * g * scale);
                         mean += (double) weight[i] * y;
                         out += (double) weight[i] * y * y;
                     }
                     mean /= total;
-                    through[(size_t) t][(size_t) d] = g * (float) (rms / std::sqrt (out / total - mean * mean));
+                    // the loud highs that give way on tape are not in the curve
+                    const float highs = (SatType) t == SatType::tape ? dbToGain (1.4f * std::pow ((float) d / kSteps, 3.0f)) : 1.0f;
+                    through[(size_t) t][(size_t) d] = highs * g * (float) (rms / std::sqrt (out / total - mean * mean));
                 }
         }
         float at (SatType type, float drive) const noexcept
@@ -90,22 +77,30 @@ namespace
     };
     const Compensation& compensation() { static const Compensation c; return c; }
 
-    /** What the curve adds to u: level * curve (gain * u) - u. */
-    template <typename Curve>
-    void bend (float* u, int n, float g0, float g1, float k0, float k1, Curve shape) noexcept
+    /** What Edge adds to u: level * curve (gain * u) - u. */
+    void bend (float* u, int n, float g0, float g1, float k0, float k1) noexcept
     {
         const float part = 1.0f / (float) n, dg = (g1 - g0) * part, dk = (k1 - k0) * part;
         for (int i = 0; i < n; ++i)
         {
             const auto t = (float) (i + 1);
-            u[i] = (k0 + dk * t) * shape ((g0 + dg * t) * u[i]) - u[i];
+            u[i] = (k0 + dk * t) * edgeCurve ((g0 + dg * t) * u[i]) - u[i];
         }
+    }
+    /** The same for the analog types. */
+    void colour (Colour& part, Colour::Kind kind, float* u, int n, float g0, float g1, float k0, float k1) noexcept
+    {
+        float driven[4 * kMaxChunk];
+        const float each = 1.0f / (float) n, dg = (g1 - g0) * each, dk = (k1 - k0) * each;
+        for (int i = 0; i < n; ++i) driven[i] = (g0 + dg * (float) (i + 1)) * u[i];
+        part.process (kind, driven, n);
+        for (int i = 0; i < n; ++i) u[i] = (k0 + dk * (float) (i + 1)) * driven[i] - u[i];
     }
 }
 
 float Saturate::shape (SatType t, float d, float x) noexcept
 {
-    return d <= 0.0005f ? x : curve (t, x * dbToGain (driveDb (d)), Bias (d)) * compensation().at (t, d);
+    return d <= 0.0005f ? x : curve (t, x * dbToGain (driveDb (d))) * compensation().at (t, d);
 }
 
 void Saturate::Pole::set (double hz, double rate) noexcept
@@ -129,8 +124,7 @@ void Saturate::prepare (double sampleRate)
     latency = fx::HalfBand::delayFor (pairsA) + (twice ? (fx::HalfBand::delayFor (pairsB) + 1) / 2 : 0);
     clean.prepare (2, latency);
     clean.setDelay (latency);
-    emphasis.set (kEmphasisHz, fs);
-    deEmphasis.set (kEmphasisHz / (1.0 + (double) kEmphasis), fs);
+    for (auto& s : sides) s.colour.prepare (fs * (twice ? 4.0 : 2.0));
     dc.set (6.0, fs);
     mix.prepare (fs, 15.0);
     output.prepare (fs, 20.0);
@@ -161,10 +155,10 @@ void Saturate::process (float* const* x, int n, const SaturateParams& p) noexcep
         {
             running = true;
             for (auto& s : sides) { for (auto* h : { &s.upA, &s.upB, &s.downA, &s.downB }) h->reset(); s.held[0] = s.held[1] = 0.0f; }
-            for (auto* f : { &split, &emphasis, &deEmphasis, &dc }) f->s = {};
+            for (auto* f : { &split, &dc }) f->s = {};
             type = p.type;
             typeFade = 1.0f;
-            tape = type == SatType::tape ? 1.0f : 0.0f;
+            for (auto& s : sides) s.colour.reset (kindOf (type));
             drive = p.drive;
             splitHz = 0.0f;
             gain = dbToGain (driveDb (drive));
@@ -188,37 +182,27 @@ void Saturate::process (float* const* x, int n, const SaturateParams& p) noexcep
         typeFade = p.type != type && wanted ? juce::jmax (0.0f, typeFade - step) : juce::jmin (1.0f, typeFade + step);
 
         const float g1 = dbToGain (driveDb (drive)), k1 = compensation().at (type, drive);
-        const Bias bias (drive);
         for (size_t c = 0; c < 2; ++c)
         {
             auto& s = sides[c];
             float* out = add[c];
-            // below the low cut everything stays clean; the highs of the tape lean into the curve
-            double low = split.s[c], high = emphasis.s[c];
-            const float lift = tape * kEmphasis;
+            // below the low cut everything stays clean
+            double low = split.s[c];
             for (int i = 0; i < n; ++i)
             {
-                const double v = ((double) x[c][i] - low) * split.g, above = (double) x[c][i] - (v + low);
+                const double v = ((double) x[c][i] - low) * split.g;
+                out[i] = (float) ((double) x[c][i] - (v + low));
                 low += 2.0 * v;
-                const double w = (above - high) * emphasis.g, top = above - (w + high);
-                high += 2.0 * w;
-                out[i] = (float) (above + (double) lift * top);
             }
             split.s[c] = flushDenormal (low);
-            emphasis.s[c] = flushDenormal (high);
 
             float a[2 * kMaxChunk], b[4 * kMaxChunk];
             s.upA.up (out, a, n);
             float* u = a;
             int count = 2 * n;
             if (twice) { s.upB.up (a, b, 2 * n); u = b; count = 4 * n; }
-            switch (type)
-            {
-                case SatType::tape: bend (u, count, gain, g1, level, k1, [] (float v) { return tapeCurve (v); }); break;
-                case SatType::tube: bend (u, count, gain, g1, level, k1, [bias] (float v) { return tubeCurve (v, bias); }); break;
-                case SatType::edge:
-                default:            bend (u, count, gain, g1, level, k1, [] (float v) { return edgeCurve (v); }); break;
-            }
+            if (type == SatType::edge) bend (u, count, gain, g1, level, k1);
+            else                       colour (s.colour, kindOf (type), u, count, gain, g1, level, k1);
             if (twice)
             {
                 s.downB.down (b, a, 2 * n);
@@ -229,17 +213,13 @@ void Saturate::process (float* const* x, int n, const SaturateParams& p) noexcep
             }
             s.downA.down (a, out, n);
 
-            double back = deEmphasis.s[c], still = dc.s[c];
-            const double drop = (double) lift / (1.0 + (double) lift);
+            double still = dc.s[c];
             for (int i = 0; i < n; ++i)
             {
-                const double v = ((double) out[i] - back) * deEmphasis.g, y = (double) out[i] - drop * ((double) out[i] - (v + back));
-                back += 2.0 * v;
-                const double w = (y - still) * dc.g;                   // an uneven curve moves the rest position: take that out
+                const double y = (double) out[i], w = (y - still) * dc.g;      // an uneven curve moves the rest position: take that out
                 out[i] = (float) (y - (w + still));
                 still += 2.0 * w;
             }
-            deEmphasis.s[c] = flushDenormal (back);
             dc.s[c] = flushDenormal (still);
 
             const float from = fade0, slope = (typeFade - fade0) / (float) n;
@@ -250,9 +230,8 @@ void Saturate::process (float* const* x, int n, const SaturateParams& p) noexcep
         if (typeFade <= 0.0f)
         {
             type = p.type;
-            tape = type == SatType::tape ? 1.0f : 0.0f;
+            for (auto& s : sides) s.colour.reset (kindOf (type));
             level = compensation().at (type, drive);
-            deEmphasis.s = {};
         }
     }
 
