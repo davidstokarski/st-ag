@@ -817,8 +817,9 @@ test::Suite sDelay ("fx: delay", []
     auto hum = tone (fs, 4.0, 220.0, -12.0f);
     p.mix = 1.0f;
     p.feedback = 0.0f;
-    for (int t = 0; t < 3; ++t) for (auto [a, b] : { std::pair { 0.1f, 0.6f }, { 0.6f, 0.1f }, { 0.3f, 0.31f }, { 0.002f, 0.4f } })
+    for (int t = 0; t < 3; ++t) for (const auto& times : { std::pair { 0.1f, 0.6f }, { 0.6f, 0.1f }, { 0.3f, 0.31f }, { 0.002f, 0.4f } })
     {
+        const float a = times.first, b = times.second;   // (clang 15, the Linux build, can't capture structured bindings)
         p.type = (DelayType) t;
         Delay moving;
         moving.prepare (fs);
