@@ -147,7 +147,7 @@ juce::StringArray getSessionParameters() { return { ids::noiseListen, ids::squea
 //==============================================================================
 namespace
 {
-    float number (const juce::String& s) { return s.retainCharacters ("-+.0123456789").getFloatValue(); }
+    float number (const juce::String& s, LoneComma lone = LoneComma::decimal) { return plainNumbers (s, lone).retainCharacters ("-+.0123456789").getFloatValue(); }
 
     juce::AudioParameterFloatAttributes whole (const juce::String& unit, bool plus = true, int decimals = 0)
     {
@@ -190,7 +190,7 @@ namespace
     {
         return juce::AudioParameterFloatAttributes()
             .withStringFromValueFunction ([] (float v, int) { return juce::String (v, v < 10.0f ? 2 : 1) + " s"; })
-            .withValueFromStringFunction ([] (const juce::String& s) { return s.trim().endsWithIgnoreCase ("ms") ? number (s) * 0.001f : number (s); })
+            .withValueFromStringFunction ([] (const juce::String& s) { return s.trim().endsWithIgnoreCase ("ms") ? number (s, LoneComma::group) * 0.001f : number (s); })
             .withLabel ("s");
     }
 

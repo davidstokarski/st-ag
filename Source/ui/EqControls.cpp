@@ -439,7 +439,7 @@ void EqScale::mouseDoubleClick (const juce::MouseEvent& e)
     else if (z != Zone::none)
         valueEntry.open (*this, area, "Q " + juce::String (q, 2), [this] (const juce::String& text)
         {
-            if (const float v = text.retainCharacters (".0123456789").getFloatValue(); v > 0.0f) qAttachment.setValueAsCompleteGesture (qParam.getNormalisableRange().getRange().clipValue (v));
+            if (const float v = st::params::plainNumbers (text).retainCharacters (".0123456789").getFloatValue(); v > 0.0f) qAttachment.setValueAsCompleteGesture (qParam.getNormalisableRange().getRange().clipValue (v));
         });
     repaint();
 }

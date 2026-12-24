@@ -185,6 +185,18 @@ static test::Suite identity ("processor: identity and layouts", []
     check (make (48000.0, 512, stereo, mono) == nullptr && make (48000.0, 512, juce::AudioChannelSet::create5point1(), juce::AudioChannelSet::create5point1()) == nullptr, "nothing else");
 });
 
+static test::Suite typedCommas ("processor: typed decimal commas", []
+{
+    StAgProcessor p;
+    // also in the texts that only this plug-in reads
+    auto typed = [&] (const juce::String& id, const char* text) { auto& prm = p.param (id); return prm.convertFrom0to1 (prm.getValueForText (text)); };
+    check (std::abs (typed (ids::reverbDecay, "2,5 s") - 2.5f) < 0.01f
+           && std::abs (typed (ids::reverbDecay, "1,200 ms") - 1.2f) < 0.01f
+           && std::abs (typed (ids::chorusRate, "1,5 Hz") - 1.5f) < 0.01f
+           && std::abs (typed (ids::refPitch, "442,5") - 442.5f) < 0.06f
+           && std::abs (typed (ids::outputGain, "3,5") - 3.5f) < 0.01f, "typed values take a decimal comma");
+});
+
 static test::Suite blockSizes ("processor: block sizes", []
 {
     Audio reference;

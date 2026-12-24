@@ -616,7 +616,7 @@ void EqDisplay::commitEntry (bool apply, bool next)
     {
         static constexpr const char* suffixes[] = { "freq", "gain", "q", "dyn_range" };
         static constexpr const char* names[] = { "Frequency", "Gain", "Q", "Dynamic range" };
-        const float v = field == 0 ? st::params::parseHz (text) : field == 2 ? text.retainCharacters (".0123456789").getFloatValue() : st::params::parseDb (text.replaceCharacter ((juce::juce_wchar) 0x2212, '-'));
+        const float v = field == 0 ? st::params::parseHz (text) : field == 2 ? st::params::plainNumbers (text).retainCharacters (".0123456789").getFloatValue() : st::params::parseDb (text.replaceCharacter ((juce::juce_wchar) 0x2212, '-'));
         if (field == 1 || field == 3 || v > 0.0f)
         {
             const EqStep undoStep (proc, names[field]);
