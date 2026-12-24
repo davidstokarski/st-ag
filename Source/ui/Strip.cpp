@@ -145,7 +145,7 @@ void StripView::paintPicture (juce::Graphics& g, juce::Rectangle<float> r, Mode 
     if (mode == Mode::small)
     {
         if (r.getHeight() > 80.0f) paintGuitar (g, r.withTrimmedTop (26.0f).reduced (6.0f, 0.0f).withTrimmedBottom (6.0f), -40.0f);
-        else paintGuitar (g, r.withTrimmedTop (24.0f).reduced (8.0f, 0.0f).withTrimmedBottom (5.0f), 0.0f);
+        else paintGuitar (g, r.withTrimmedTop (28.0f).reduced (8.0f, 0.0f).withTrimmedBottom (4.0f), 0.0f);
         return;
     }
     const bool open = mode == Mode::open;
