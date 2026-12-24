@@ -16,7 +16,7 @@ Read first: [docs/SPEC.md](docs/SPEC.md) (what is built, where everything is, th
 Build and verify:
 
 ```bash
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTAG_BUILD_TESTS=ON -DST_COPY_AFTER_BUILD=OFF -DCMAKE_OSX_ARCHITECTURES=arm64 -DST_SHELL_DIR=<silk checkout>
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTAG_BUILD_TESTS=ON -DST_COPY_AFTER_BUILD=OFF -DCMAKE_OSX_ARCHITECTURES=arm64
 cmake --build build --target StAgPluginTests
 ```
 
