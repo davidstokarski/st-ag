@@ -424,6 +424,11 @@ void StAgProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
 //==============================================================================
 juce::AudioProcessorEditor* StAgProcessor::createEditor() { return new StAgEditor (*this); }
 std::unique_ptr<juce::Component> StAgProcessor::createStripView() { return std::make_unique<StripView> (*this); }
-int StAgProcessor::getStripWidth (int height) const { return StripView::widthFor (height); }
+int StAgProcessor::getStripWidth (int height) const { return st::CardView::widthFor (height, 1.1f, 5); }
+
+st::InstanceRegistry::Card StAgProcessor::getCard() const
+{
+    return { "AG", "M1.70 16.30C-0.14 14.46 -0.49 12.41 1.21 10.71C2.62 9.30 3.75 10.43 4.88 9.30C5.59 8.59 5.31 8.17 6.01 7.46C7.07 6.40 8.56 6.75 9.90 8.10C11.25 9.44 11.60 10.93 10.54 11.99C9.83 12.69 9.41 12.41 8.70 13.12C7.57 14.25 8.70 15.38 7.29 16.79C5.59 18.49 3.54 18.14 1.70 16.30ZM6.65 11.35L15.14 2.86M13.51 2.65L15.35 0.81M15.35 4.49L17.19 2.65M3.47 12.98L5.02 14.53", juce::String ("acoustic guitar ") + (isPluggedIn() ? "plugged in" : "mic'd up") };
+}
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new StAgProcessor(); }

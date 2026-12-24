@@ -1,212 +1,208 @@
 #include "Strip.h"
-#include "TopStrip.h"
+#include "../Guitar.h"
 
 namespace stag
 {
 
 namespace
 {
-    constexpr int kChainWidth = 154, kShownKnobs = 5, kMarksPerRow = 5, kMarkWidth = 25, kMarkHeight = 17, kMarkGap = 3;
+    constexpr int kMarksPerRow = 5;
     const char* shortName (ModuleId m)
     {
         static const char* const all[] = { "DN", "SQ", "BD", "EQ", "CP", "ST", "WD", "CH", "DL", "RV" };
         return m < ModuleId::count ? all[(size_t) m] : "";
     }
-}
-
-StripView::StripView (StAgProcessor& p) : proc (p), reader (p.getEngine().comp.history, 1024, 200.0f)
-{
-    auto make = [&] (const juce::String& id, const char* label)
+    /** The head of the guitar and its six pegs, in body lengths from the nut. */
+    std::vector<juce::Point<float>> headOutline()
     {
-        auto k = std::make_unique<st::Knob> (proc.param (id), &proc.undoManager, label);
-        k->setSize (st::Knob::Size::small);
-        k->setColour (style::controlColour());
-        addAndMakeVisible (*k);
-        knobs.push_back (std::move (k));
-    };
-    make (ids::micsBlend, "Mics");
-    make (ids::noiseAmount, "De-Noise");
-    make (ids::manualScale, "EQ");
-    make (ids::compAmount, "Comp");
-    make (ids::reverbMix, "Reverb");
-    make (ids::bodyAmount, "Body");
-    look = readLook();
-    showKnobs();
-    startTimerHz (30);
+        const float n = guitar::nutX;
+        return { { n, -0.046f }, { n + 0.05f, -0.082f }, { n + 0.3f, -0.095f }, { n + 0.335f, -0.06f }, { n + 0.32f, 0.0f }, { n + 0.335f, 0.06f }, { n + 0.3f, 0.095f }, { n + 0.05f, 0.082f }, { n, 0.046f } };
+    }
 }
 
-StripView::~StripView() { stopTimer(); }
-
-int StripView::knobWidth (int h) { return juce::jlimit (52, 64, juce::roundToInt ((float) h * 0.38f)); }
-int StripView::historyWidth (int h) { return juce::jlimit (90, 200, h); }
-int StripView::widthFor (int h) { return kChainWidth + historyWidth (h) + 12 + kShownKnobs * knobWidth (h) + 14; }
+StripView::StripView (StAgProcessor& p) : CardView (p), proc (p), look (readLook()) {}
 
 StripView::Look StripView::readLook() const
 {
     Look l;
     l.order = proc.getModuleOrder().toNumber();
+    l.shape = choice (proc, ids::shape);
     for (int i = 0; i < kNumModules; ++i) l.on[(size_t) i] = isOn (proc, moduleSwitch ((ModuleId) i));
     l.pluggedIn = proc.isPluggedIn();
-    l.bypassed = isOn (proc, ids::bypass);
     return l;
 }
 
-void StripView::showKnobs()
+bool StripView::advance (double)
 {
-    knobs[0]->setVisible (look.pluggedIn);
-    knobs[5]->setVisible (! look.pluggedIn);
+    const auto now = readLook();
+    if (now == look) return false;
+    look = now;
+    return true;
 }
 
-juce::Rectangle<int> StripView::getMark (ModuleId m) const
+//==============================================================================
+float StripView::chainX (juce::Rectangle<float> r) const
 {
-    const int place = proc.getModuleOrder().placeOf (m), rows = kNumModules / kMarksPerRow;
-    const int left = chainArea.getX() + 8, top = chainArea.getBottom() - 8 - rows * kMarkHeight - (rows - 1) * kMarkGap;
-    return { left + (place % kMarksPerRow) * (kMarkWidth + kMarkGap), top + (place / kMarksPerRow) * (kMarkHeight + kMarkGap), kMarkWidth, kMarkHeight };
+    return r.getX() + (getMode() == Mode::open ? juce::jmin (164.0f, r.getWidth() * 0.42f + 14.0f) : juce::jmin (134.0f, r.getWidth() * 0.36f + 17.0f));
 }
 
-ModuleId StripView::markAt (juce::Point<int> p) const
+juce::Rectangle<float> StripView::markArea (int place, juce::Rectangle<float> r) const
 {
-    for (int i = 0; i < kNumModules; ++i) if (getMark ((ModuleId) i).contains (p)) return (ModuleId) i;
-    return ModuleId::count;
+    const bool open = getMode() == Mode::open;
+    const float x0 = chainX (r), gap = open ? 4.0f : 3.0f;
+    const float width = juce::jmin (open ? 36.0f : 28.0f, (r.getRight() - x0 - (open ? 34.0f : 10.0f)) / (float) kMarksPerRow - gap), height = open ? 22.0f : 17.0f;
+    return { x0 + (float) (place % kMarksPerRow) * (width + gap), r.getY() + (open ? 50.0f : 42.0f) + (float) (place / kMarksPerRow) * (height + 5.0f), width, height };
 }
 
-void StripView::resized()
-{
-    auto r = getLocalBounds();
-    chainArea = r.removeFromLeft (kChainWidth);
-    powerArea = juce::Rectangle<int> (chainArea.getX() + 5, chainArea.getY() + 5, 20, 20);
-    historyArea = r.removeFromLeft (historyWidth (getHeight())).reduced (0, 6);
-    r.removeFromLeft (12);
-    const int kw = knobWidth (getHeight()), kh = juce::jmin (r.getHeight() - 8, kw + 18);
-    auto row = r.withSizeKeepingCentre (kw * kShownKnobs, kh).withX (r.getX());
-    for (int i = 0; i < kShownKnobs; ++i) knobs[(size_t) i]->setBounds (row.removeFromLeft (kw));
-    knobs[5]->setBounds (knobs[0]->getBounds());
-}
-
-void StripView::timerCallback()
-{
-    reader.update();
-    scroll.update (1.0 / 30.0, reader.end(), reader.getFrameRate());
-    repaint (historyArea.expanded (2));
-    if (const auto now = readLook(); ! (now == look))
-    {
-        look = now;
-        showKnobs();
-        repaint();
-    }
-}
-
-void StripView::paint (juce::Graphics& g)
+/** The guitar as large as `room` allows, turned by `degrees`; the body has the real outline of the shape that is set. */
+void StripView::paintGuitar (juce::Graphics& g, juce::Rectangle<float> room, float degrees) const
 {
     const auto& t = st::Theme::get();
-    g.setColour (t.bg1);
-    g.fillRect (getLocalBounds());
-    const auto clip = g.getClipBounds();
-    if (clip.intersects (historyArea)) paintHistory (g);
-    if (! clip.intersects (chainArea)) return;
+    const auto shape = (GuitarShape) juce::jlimit (0, (int) GuitarShape::count - 1, look.shape);
+    const auto turn = juce::AffineTransform::rotation (juce::degreesToRadians (degrees));
+    const auto body = guitar::outline (shape, 1.0f, 30);
+    const auto head = headOutline();
+    std::vector<juce::Point<float>> pegs;
+    for (float x : { 0.09f, 0.17f, 0.25f }) for (float y : { -0.128f, 0.128f }) pegs.push_back ({ guitar::nutX + x, y });
 
-    const auto area = chainArea.toFloat();
-    const float there = look.bypassed ? 0.5f : 1.0f;
-    g.setGradientFill (juce::ColourGradient (t.displayGlow.withAlpha (0.4f), area.getCentreX(), area.getY() + area.getHeight() * 0.3f, t.displayGlow.withAlpha (0.0f), area.getRight() + 10.0f, area.getBottom(), true));
-    g.fillRect (area);
-    st::paint::fadedLine (g, { area.getRight() - 4.5f, 6.0f }, { area.getRight() - 4.5f, (float) getHeight() - 6.0f }, juce::Colours::white.withAlpha (0.1f), 0.8f, 0.3f);
-    // lit while it works, like every power symbol
-    st::icons::draw (g, st::icons::Icon::power, powerArea.toFloat().reduced (3.0f), look.bypassed ? t.textFaint.withAlpha (0.6f) : style::controlColour(), 1.4f);
-
-    // how the guitar comes in; under the pointer the name of an effect
-    const float top = (float) powerArea.getY(), room = (float) getMark (proc.getModuleOrder().modules[0]).getY() - 4.0f - top;
-    const auto line = juce::Rectangle<float> (area.getX() + 8.0f, top, area.getWidth() - 18.0f, juce::jmax (20.0f, room)).withTrimmedLeft (25.0f);
-    const bool names = hover != ModuleId::count;
-    const auto words = names ? juce::String (moduleName (hover)) : juce::String (look.pluggedIn ? "Plugged In" : "Mic'd Up");
-    const float y = (float) powerArea.getCentreY();
-    float x = line.getX();
-    if (! names)
+    juce::Rectangle<float> size;
+    bool first = true;
+    for (const auto* part : { &body, &head, &std::as_const (pegs) })
+        for (auto& p : *part)
+        {
+            const juce::Rectangle<float> at (p.transformedBy (turn), p.transformedBy (turn));
+            size = first ? at : juce::Rectangle<float>::leftTopRightBottom (juce::jmin (size.getX(), at.getX()), juce::jmin (size.getY(), at.getY()), juce::jmax (size.getRight(), at.getX()), juce::jmax (size.getBottom(), at.getY()));
+            first = false;
+        }
+    const float u = juce::jmin (room.getWidth() / size.getWidth(), room.getHeight() / size.getHeight());
+    const auto place = turn.translated (-size.getCentreX(), -size.getCentreY()).scaled (u).translated (room.getCentreX(), room.getCentreY());
+    auto closed = [&] (const std::vector<juce::Point<float>>& points)
     {
-        const auto ink = t.silkMark.withMultipliedAlpha (there);
-        if (look.pluggedIn) { paintPlug (g, { x, y - 4.0f, 20.2f, 8.0f }, ink); x += 26.0f; }
-        else { paintMicSymbol (g, { x, y - 7.2f, 9.6f, 14.4f }, ink); x += 15.0f; }
-    }
-    g.setFont (st::fonts::semibold (12.4f));
-    g.setColour (t.text.withMultipliedAlpha (there));
-    g.drawText (words, juce::Rectangle<float> (x, y - 9.0f, area.getRight() - 8.0f - x, 18.0f), juce::Justification::centredLeft, false);
+        juce::Path p;
+        for (size_t i = 0; i < points.size(); ++i) if (i == 0) p.startNewSubPath (points[i]); else p.lineTo (points[i]);
+        p.closeSubPath();
+        p.applyTransform (place);
+        return p;
+    };
+    auto line = [&] (float x0, float y0, float x1, float y1, float width)
+    {
+        const auto a = juce::Point<float> (x0, y0).transformedBy (place), b = juce::Point<float> (x1, y1).transformedBy (place);
+        juce::Path p;
+        p.startNewSubPath (a);
+        p.lineTo (b);
+        g.strokePath (p, juce::PathStrokeType (width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    };
+    auto dot = [&] (juce::Point<float> at, float radius) { return juce::Rectangle<float> (2.0f * radius, 2.0f * radius).withCentre (at.transformedBy (place)); };
+    const bool fine = u >= 36.0f;
+    const auto ink = t.curve, live = style::liveColour();
+    const juce::PathStrokeType edge (fine ? 1.7f : 1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
 
+    const auto outline = closed (body);
+    g.setColour (t.bg1);
+    g.fillPath (outline);
+    g.setColour (live.withAlpha (0.2f));
+    g.fillPath (outline);
+    if (fine)
+        for (int i = 0; i < 2; ++i)
+        {
+            g.setColour (live.withAlpha (0.5f - 0.2f * (float) i));
+            g.strokePath (closed (guitar::outline (shape, i == 0 ? 0.86f : 0.72f, 30)), juce::PathStrokeType (1.0f));
+        }
+    g.setColour (ink);
+    g.strokePath (outline, edge);
+    const auto hole = dot ({ guitar::holeX, 0.0f }, 0.088f * u);
+    g.setColour (juce::Colours::black.withAlpha (0.85f));
+    g.fillEllipse (hole);
+    g.setColour (ink.withAlpha (0.8f));
+    g.drawEllipse (hole, 1.0f);
+
+    g.setColour (ink.withAlpha (0.85f));
+    for (auto& p : pegs) g.fillEllipse (dot (p, juce::jmax (0.9f, 0.024f * u)));
+    const auto top = closed (head), neck = closed ({ { 0.745f, -0.054f }, { guitar::nutX, -0.043f }, { guitar::nutX, 0.043f }, { 0.745f, 0.054f } });
+    const auto wood = t.bg1.interpolatedWith (ink, 0.18f);
+    g.setColour (wood);
+    g.fillPath (top);
+    g.fillPath (neck);
+    g.setColour (ink);
+    g.strokePath (top, juce::PathStrokeType (1.1f, juce::PathStrokeType::curved));
+    g.setColour (ink.withAlpha (0.75f));
+    g.strokePath (neck, juce::PathStrokeType (0.9f));
+    if (fine)
+    {
+        g.setColour (ink.withAlpha (0.45f));
+        for (int f : { 3, 5, 7, 9, 12, 15 }) line (guitar::fretX (f), -0.04f, guitar::fretX (f), 0.04f, 0.8f);
+    }
+    g.setColour (ink);
+    line (guitar::bridgeX, -0.13f, guitar::bridgeX, 0.13f, juce::jmax (1.8f, 0.042f * u));
+    g.setColour (ink.withAlpha (0.5f));
+    if (fine) for (float y : { -0.026f, 0.0f, 0.026f }) line (guitar::bridgeX, y, guitar::nutX, y, 0.6f);
+    else line (guitar::bridgeX, 0.0f, guitar::nutX, 0.0f, 0.6f);
+}
+
+void StripView::paintPicture (juce::Graphics& g, juce::Rectangle<float> r, Mode mode)
+{
+    const auto& t = st::Theme::get();
+    if (mode == Mode::small)
+    {
+        if (r.getHeight() > 80.0f) paintGuitar (g, r.withTrimmedTop (26.0f).reduced (6.0f, 0.0f).withTrimmedBottom (6.0f), -40.0f);
+        else paintGuitar (g, r.withTrimmedTop (24.0f).reduced (8.0f, 0.0f).withTrimmedBottom (5.0f), 0.0f);
+        return;
+    }
+    const bool open = mode == Mode::open;
+    const float x0 = chainX (r);
+    if (open) paintGuitar (g, { r.getX() + 14.0f, r.getY() + 26.0f, x0 - r.getX() - 32.0f, r.getHeight() - 36.0f }, -33.0f);
+    else paintGuitar (g, { r.getX() + 10.0f, r.getY() + 26.0f, juce::jmin (112.0f, r.getWidth() * 0.36f), r.getHeight() - 34.0f }, -36.0f);
+
+    const auto order = proc.getModuleOrder();
+    int working = 0;
     for (int i = 0; i < kNumModules; ++i)
     {
-        const auto m = (ModuleId) i;
-        const auto r = getMark (m).toFloat();
-        const bool on = look.on[(size_t) i], over = m == hover;
-        const float round = r.getHeight() * 0.5f;
+        const auto m = order.modules[(size_t) i];
+        const bool on = look.on[(size_t) m], over = open && activeHandle() == i;
+        const auto mark = markArea (i, r);
+        const float round = 0.5f * mark.getHeight();
         const auto c = style::controlColour();
-        g.setColour ((on ? c.interpolatedWith (t.bg1, over ? 0.6f : 0.7f) : juce::Colour (0xff0a090c).withAlpha (0.55f)).withMultipliedAlpha (there));
-        g.fillRoundedRectangle (r, round);
-        g.setColour ((on ? c.withAlpha (over ? 0.85f : 0.6f) : juce::Colours::white.withAlpha (over ? 0.22f : 0.1f)).withMultipliedAlpha (there));
-        g.drawRoundedRectangle (r.reduced (0.4f), round - 0.4f, 0.8f);
-        g.setColour ((on ? t.text : t.textFaint).withMultipliedAlpha (there));
-        g.setFont (st::fonts::semibold (10.4f));
-        g.drawText (shortName (m), r, juce::Justification::centred, false);
+        working += on ? 1 : 0;
+        g.setColour (on ? c.interpolatedWith (t.bg1, over ? 0.55f : 0.66f) : t.silkWell.withAlpha (0.7f));
+        g.fillRoundedRectangle (mark, round);
+        g.setColour (on ? c.withAlpha (over ? 0.85f : 0.6f) : juce::Colours::white.withAlpha (over ? 0.3f : 0.13f));
+        g.drawRoundedRectangle (mark.reduced (0.5f), round - 0.5f, 1.0f);
+        if (mark.getWidth() >= 18.5f)
+            st::card::text (g, shortName (m), mark.getCentreX(), mark.getCentreY() + 4.0f, open ? 11.6f : 11.0f, on ? t.text : t.textFaint, juce::Justification::horizontallyCentred);
     }
+    const auto words = open ? (activeHandle() >= 0 && activeHandle() < kNumModules ? juce::String (moduleName (order.modules[(size_t) activeHandle()])) : juce::String (working) + " of 10 effects on")
+                            : juce::String (look.pluggedIn ? "Plugged In" : "Mic'd Up");
+    st::card::text (g, words, x0, r.getBottom() - (open ? 22.0f : 12.0f), 12.0f, t.text);
 }
 
-/** Three seconds of level with threads below it, and what Compress takes away in purple from above. */
-void StripView::paintHistory (juce::Graphics& g) const
+std::vector<st::CardView::Handle> StripView::getHandles (juce::Rectangle<float> r) const
 {
-    const auto& t = st::Theme::get();
-    const auto h = historyArea.toFloat();
-    const float there = look.bypassed ? 0.5f : 1.0f;
-    style::paintWell (g, h, 7.6f);
-    constexpr float range = 48.0f;
-    auto yOf = [&] (float db) { return juce::jmap (juce::jlimit (-range, 0.0f, db), -range, 0.0f, h.getBottom() - 3.0f, h.getY() + 3.0f); };
-    const double fpp = 3.0 * reader.getFrameRate() / (double) juce::jmax (1.0f, h.getWidth());
-    st::HistoryPaths paths;
-    paths.build (reader, scroll.getPosition(), h.getX() - 2.0f, h.getRight(), fpp, yOf,
-                 [&] (float gr) { return juce::jmap (juce::jlimit (0.0f, 24.0f, std::abs (gr)), 0.0f, 24.0f, h.getY() + 3.0f, h.getCentreY() + 8.0f); }, h.getBottom(), h.getY());
-    const juce::Graphics::ScopedSaveState state (g);
-    juce::Path shape;
-    shape.addRoundedRectangle (h, 7.6f);
-    g.reduceClipRegion (shape);
-    const auto level = t.spectrum.withMultipliedAlpha (there), live = style::liveColour().interpolatedWith (juce::Colours::white, 0.12f).withMultipliedAlpha (there);
-    auto faded = [&] (juce::Colour c, float alpha)
+    std::vector<Handle> handles;
+    const auto order = proc.getModuleOrder();
+    for (int i = 0; i < kNumModules; ++i)
     {
-        juce::ColourGradient f (c.withMultipliedAlpha (0.0f), h.getX(), 0.0f, c.withMultipliedAlpha (alpha), h.getRight(), 0.0f, false);
-        f.addColour (0.14, c.withMultipliedAlpha (alpha));
-        return f;
-    };
-    g.setGradientFill (faded (level, 0.12f));
-    g.fillPath (paths.outFill);
-    for (int i = 1; i <= 3; ++i)
-    {
-        const float k = 1.0f - 0.25f * (float) i;
-        g.setGradientFill (faded (level, 0.34f - 0.08f * (float) i));
-        g.strokePath (paths.outLine, juce::PathStrokeType (0.7f), juce::AffineTransform::scale (1.0f, k).translated (0.0f, h.getBottom() * (1.0f - k)));
+        Handle h;
+        h.area = markArea (i, r);
+        h.name = moduleName (order.modules[(size_t) i]);
+        h.press = [this, id = moduleSwitch (order.modules[(size_t) i])] { setParams (proc, proc.param (id).getName (48), { { id, isOn (proc, id) ? 0.0f : 1.0f } }); };
+        handles.push_back (std::move (h));
     }
-    g.setGradientFill (faded (level, 0.8f));
-    g.strokePath (paths.outLine, juce::PathStrokeType (1.1f, juce::PathStrokeType::curved));
-    if (! look.on[(size_t) ModuleId::compress]) return;
-    g.setGradientFill (faded (live, 0.22f));
-    g.fillPath (paths.grFill);
-    g.setGradientFill (faded (live, 1.0f));
-    g.strokePath (paths.grLine, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    return handles;
 }
 
-void StripView::mouseMove (const juce::MouseEvent& e)
+st::CardView::Heading StripView::getHeading() const
 {
-    const auto now = markAt (e.getPosition());
-    setMouseCursor (now != ModuleId::count || powerArea.expanded (2).contains (e.getPosition()) ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
-    if (now != hover) { hover = now; repaint (chainArea); }
+    return { look.pluggedIn ? "Plugged In" : "Mic'd Up", {}, style::controlColour(), [this]
+    {
+        setParams (proc, "Source", { { ids::source, proc.isPluggedIn() ? 1.0f : 0.0f } });
+        const_cast<StripView*> (this)->tick (0.0);
+    } };
 }
 
-void StripView::mouseExit (const juce::MouseEvent&) { if (hover != ModuleId::count) { hover = ModuleId::count; repaint (chainArea); } }
-
-void StripView::mouseDown (const juce::MouseEvent& e)
+std::vector<st::CardView::KnobSpec> StripView::getKnobs() const
 {
-    if (e.mods.isPopupMenu()) return;
-    juce::String id;
-    if (powerArea.expanded (2).contains (e.getPosition())) id = ids::bypass;
-    else if (const auto m = markAt (e.getPosition()); m != ModuleId::count) id = moduleSwitch (m);
-    if (id.isEmpty()) return;
-    setParams (proc, proc.param (id).getName (48), { { id, isOn (proc, id) ? 0.0f : 1.0f } });
-    look = readLook();
-    repaint();
+    return { proc.isPluggedIn() ? KnobSpec { &proc.param (ids::micsBlend), "Mics" } : KnobSpec { &proc.param (ids::bodyAmount), "Body" }, { &proc.param (ids::noiseAmount), "De-Noise" },
+             { &proc.param (ids::manualScale), "EQ" }, { &proc.param (ids::compAmount), "Comp" }, { &proc.param (ids::reverbMix), "Reverb" } };
 }
 
 } // namespace stag

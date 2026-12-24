@@ -2,6 +2,7 @@
 // of reach or cut off, what a frame costs, and pictures of every state.
 #include "Harness.h"
 #include <ui/Strip.h>
+#include <st_shell/testing/st_cards.h>
 #include <ui/Cards.h>
 #include <ui/TopStrip.h>
 #include <st_shell/testing/st_gestures.h>
@@ -373,36 +374,35 @@ static test::Suite stripClicks ("cards: the strip", []
 static test::Suite module ("cards: the module for the multiview", []
 {
     Window w;
-    for (int h : { 84, 110, 150, 190 })
+    st::testing::checkCard (w.p, [] (bool ok, const juce::String& what) { check (ok, what); });
+    for (int width : { 480, 560, 680 })
     {
         StripView strip (w.p);
-        strip.setSize (StripView::widthFor (h), h);
+        strip.setSize (width, 148);
+        strip.tick (0.02);
         for (int i = 0; i < kNumModules; ++i)
         {
             const auto m = (ModuleId) i;
             const auto r = strip.getMark (m);
-            check (strip.getLocalBounds().contains (r), juce::String (moduleName (m)) + " lies outside at a height of " + juce::String (h));
+            check (strip.pictureArea().contains (r), juce::String (moduleName (m)) + " lies outside at a width of " + juce::String (width));
             const bool before = isOn (w.p, moduleSwitch (m));
-            click (strip, r.getCentre().toFloat());
+            click (strip, r.getCentre());
             check (isOn (w.p, moduleSwitch (m)) != before, juce::String (moduleName (m)) + " switches");
-            click (strip, r.getCentre().toFloat());
+            click (strip, r.getCentre());
         }
-        click (strip, { 14.0f, 14.0f });
-        check (isOn (w.p, ids::bypass), "power");
-        click (strip, { 14.0f, 14.0f });
-        for (int i = 0; i < 6; ++i) check (strip.getLocalBounds().contains (strip.getKnob (i)->getBounds()), "knob " + juce::String (i) + " lies outside");
-        check (strip.getKnob (0)->isVisible() && ! strip.getKnob (5)->isVisible(), "plugged in: Mics");
+        check (&strip.getKnob (0)->getParameter() == &w.p.param (ids::micsBlend), "plugged in: Mics");
     }
     auto order = w.p.getModuleOrder();
     order.move (ModuleId::reverb, 0);
     StripView strip (w.p);
-    strip.setSize (StripView::widthFor (110), 110);
+    strip.setSize (680, 148);
     const auto first = strip.getMark (ModuleId::deNoise);
     w.p.setModuleOrder (order);
     check (strip.getMark (ModuleId::reverb) == first, "the marks follow the order");
     set (w.p, ids::source, 1.0f);
     StripView other (w.p);
-    check (! other.getKnob (0)->isVisible() && other.getKnob (5)->isVisible(), "mic'd up: Body");
+    other.setSize (680, 148);
+    check (&other.getKnob (0)->getParameter() == &w.p.param (ids::bodyAmount), "mic'd up: Body");
 });
 
 static test::Suite resting ("cards: pictures rest without a change", []
@@ -531,13 +531,13 @@ static test::Shot shotLarge ("cards_large", [] (StAgProcessor& p) { test::design
 static test::ViewShot shotModule ("cards_module", test::designState, [] (StAgProcessor& p)
 {
     auto v = std::make_unique<StripView> (p);
-    v->setSize (StripView::widthFor (120), 120);
+    v->setSize (680, 148);
     return v;
 }, 260);
 static test::ViewShot shotModuleMicd ("cards_module_micd", [] (StAgProcessor& p) { test::designState (p); set (p, ids::source, 1.0f); set (p, ids::compOn, 0.0f); }, [] (StAgProcessor& p)
 {
     auto v = std::make_unique<StripView> (p);
-    v->setSize (StripView::widthFor (96), 96);
+    v->setSize (300, 116);
     return v;
 }, 200);
 /** The strip with a note in the tuner, as in the design (the test guitar plays chords, which a tuner doesn't read). */
