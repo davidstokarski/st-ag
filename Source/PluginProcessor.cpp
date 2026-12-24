@@ -126,9 +126,9 @@ void StAgProcessor::updateKeepParameters()
     presets.keepParameters = keep;
 }
 
-void StAgProcessor::restoreLearned()
+void StAgProcessor::restoreLearned (const juce::ValueTree& window)
 {
-    const auto values = juce::StringArray::fromTokens (uiState.getProperty (kProfile).toString(), " ", {});
+    const auto values = juce::StringArray::fromTokens (window.getProperty (kProfile).toString(), " ", {});
     if (values.size() == profilebands::count)
     {
         ProfileCurve c;
@@ -140,7 +140,7 @@ void StAgProcessor::restoreLearned()
         engine.eq.profile.setMeasured (c);
     }
     else engine.eq.profile.clearMeasured();
-    engine.noise.setProfile (uiState.getProperty (kNoise).toString());
+    engine.noise.setProfile (window.getProperty (kNoise).toString());
 }
 
 void StAgProcessor::clearAnalysis()
@@ -164,18 +164,19 @@ void StAgProcessor::setModuleOrder (const ModuleOrder& order)
 void StAgProcessor::setStateInformation (const void* data, int size)
 {
     ProcessorBase::setStateInformation (data, size);
-    // a host may restore a session and bounce right away, so nothing of this waits for the message loop
+    // a host may restore a session and bounce right away, so nothing that is heard waits for the message loop
     repairParameters();
+    restoreLearned (copyUiState());              // (uiState itself follows later if this is the host's thread)
+    if (! juce::MessageManager::existsAndIsCurrentThread()) return;
     updateKeepParameters();
-    restoreLearned();
-    if (juce::MessageManager::existsAndIsCurrentThread()) applyPendingChanges();
+    applyPendingChanges();
 }
 
 void StAgProcessor::stateRestored()
 {
     repairParameters();                          // presets, too, are files that can be broken
     updateKeepParameters();
-    restoreLearned();
+    restoreLearned (uiState);
     applyPendingChanges();
 }
 

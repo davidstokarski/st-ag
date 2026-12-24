@@ -81,7 +81,7 @@ private:
     std::atomic<double> bpm { 120.0 };
 
     void updateKeepParameters();
-    void restoreLearned();
+    void restoreLearned (const juce::ValueTree& window);
     void repairParameters();
     void timerCallback() override { applyPendingChanges(); }
 

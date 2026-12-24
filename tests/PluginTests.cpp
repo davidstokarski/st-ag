@@ -313,6 +313,11 @@ static test::Suite states ("processor: state round trip", []
     float worst = 0.0f;
     for (size_t i = 0; i < x.size(); ++i) worst = juce::jmax (worst, std::abs (x[i] - y[i]));
     check (worst < 0.02f, "unchanged");
+    // hosts do it on a thread of their own, too, and may bounce before the message thread has heard of it
+    auto c = make();
+    bool atOnce = false;
+    std::thread ([&] { c->setStateInformation (saved.getData(), (int) saved.getSize()); atOnce = c->getEngine().eq.profile.hasMeasured(); }).join();
+    check (atOnce && ! c->uiState.hasProperty ("eqAnalysis"), "at once on a thread of the host's, which leaves the window's state to the message thread");
     b->presets.loadPreset (1);
     check (b->getEngine().eq.profile.hasMeasured(), "a preset leaves it alone");
     b->clearAnalysis();
