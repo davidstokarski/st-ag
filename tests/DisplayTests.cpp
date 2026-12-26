@@ -515,8 +515,8 @@ static void testWindow()
                 open (page.view, page.card, page.eqTab);
                 settle (45);
             }
-            // the longest tails: the effects, the meters, the levels running out of the picture
-            for (int i = 0; i < 20 && w.play (60, false) > 0; ++i) {}
+            // the longest tails: the effects, the meters, the levels running out of the picture (echoes are seen for up to 14 s, then 6 s more)
+            for (int i = 0; i < 40 && w.play (60, false) > 0; ++i) {}
             const int resting = w.play (120, false);
             check (resting <= 2, name + ": " + juce::String (resting) + " of 120 frames drawn in silence");
             same ("in silence");
