@@ -1,4 +1,5 @@
 #include "Harness.h"
+#include <st_shell/testing/st_load.h>
 #include "Guitar.h"
 #if JUCE_MAC
  #include <filesystem>
@@ -178,6 +179,24 @@ static int run (int argc, char** argv)
     }
 
     juce::ScopedJuceInitialiser_GUI gui;
+    if (args.contains ("--load"))       // processor time while it plays, as a DAW's meter shows it (options: st_load.h)
+    {
+        StAgProcessor p;
+        // every view somebody leaves open; `--page <name>` measures one of them silent as well
+        std::vector<std::pair<juce::String, std::function<void()>>> pages;
+        auto page = [&] (const char* name, int view, int card, int eqTab)
+        {
+            pages.push_back ({ name, [&p, view, card, eqTab] { p.uiState.setProperty ("view", view, nullptr); p.uiState.setProperty ("card", card, nullptr); p.uiState.setProperty ("eqTab", eqTab, nullptr); } });
+        };
+        page ("eq", 0, (int) stag::ModuleId::eq, 1);
+        page ("eq profile", 0, (int) stag::ModuleId::eq, 0);
+        page ("compressor", 0, (int) stag::ModuleId::compress, 1);
+        page ("reverb", 0, (int) stag::ModuleId::reverb, 1);
+        page ("mics", 1, (int) stag::ModuleId::eq, 1);
+        const auto wanted = value ("--page");
+        for (auto& [name, open] : pages) if (name == wanted) open();
+        return st::runLoadTool (p, args, wanted.isEmpty() ? pages : decltype (pages)());
+    }
     const auto only = juce::StringArray::fromTokens (value ("--only"), ",", "");
     int ran = 0;
     for (auto& s : suites())
