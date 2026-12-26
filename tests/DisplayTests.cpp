@@ -516,6 +516,10 @@ static void testWindow()
             const int resting = w.play (120, false);
             check (resting <= 2, name + ": " + juce::String (resting) + " of 120 frames drawn in silence");
             same ("in silence");
+            w.play (20, false);
+            const int awake = w.play (30);
+            check (awake >= 28, name + ": only " + juce::String (awake) + " of 30 frames drawn when the guitar is back");
+            same ("playing again");
             std::cout << "  " << name.paddedRight (' ', 26) << juce::String (states).paddedLeft (' ', 3) << " states, largest difference " << worst << " of 255, " << resting << " frames in 2 s of silence\n";
         }
 }
