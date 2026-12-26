@@ -1,35 +1,78 @@
-#include "EqRaster.h"
-#include "Style.h"
+#pragma once
+#include "ui/ColumnRaster.h"
+#include "ui/Style.h"
 
-namespace stag
+/** The plain way to write the picture of the display: every pixel of the whole image, each time. stag::ColumnRaster leaves out
+    what doesn't move and what nothing is drawn on, and has to end up with the same picture (DisplayTests.cpp). */
+namespace plain
 {
 
-namespace
+inline float clamp01 (float v) noexcept { return juce::jmin (1.0f, juce::jmax (0.0f, v)); }
+
+/** Where a component's top left falls between two device pixels, at `scale` device pixels to a px of its own. */
+inline juce::Point<float> pixelPhase (const juce::Component& c, float scale)
 {
-    float clamp01 (float v) noexcept { return juce::jmin (1.0f, juce::jmax (0.0f, v)); }
-
-    /** Where a component's top left falls between two device pixels, at `scale` device pixels to a px of its own. */
-    juce::Point<float> pixelPhase (const juce::Component& c, float scale)
-    {
-        auto* top = c.getTopLevelComponent();
-        const float own = juce::Component::getApproximateScaleFactorForComponent (&c);
-        if (top == nullptr || own <= 0.0f) return {};
-        const auto p = top->getLocalPoint (&c, juce::Point<float>()) * (scale / own);
-        auto part = [] (float v) { const float f = std::round ((v - std::floor (v)) * 16.0f) / 16.0f; return f >= 1.0f ? 0.0f : f; };
-        return { part (p.x), part (p.y) };
-    }
-
-    /** An opaque colour laid over an opaque pixel with opacity `a` (0..256); two channels at a time. */
-    inline juce::uint32 blended (juce::uint32 p, juce::uint32 colour, juce::uint32 a) noexcept
-    {
-        constexpr juce::uint32 odd = 0x00ff00ffu, half = 0x00800080u;
-        const juce::uint32 keep = 256u - a;
-        return ((((colour & odd) * a + (p & odd) * keep + half) >> 8) & odd)
-             | (((((colour >> 8) & odd) * a + ((p >> 8) & odd) * keep + half)) & ~odd);
-    }
+    auto* top = c.getTopLevelComponent();
+    const float own = juce::Component::getApproximateScaleFactorForComponent (&c);
+    if (top == nullptr || own <= 0.0f) return {};
+    const auto p = top->getLocalPoint (&c, juce::Point<float>()) * (scale / own);
+    auto part = [] (float v) { const float f = std::round ((v - std::floor (v)) * 16.0f) / 16.0f; return f >= 1.0f ? 0.0f : f; };
+    return { part (p.x), part (p.y) };
 }
 
-bool ColumnRaster::begin (juce::Graphics& g, const juce::Component& owner, float tall)
+/** An opaque colour laid over an opaque pixel with opacity `a` (0..256); two channels at a time. */
+inline juce::uint32 blended (juce::uint32 p, juce::uint32 colour, juce::uint32 a) noexcept
+{
+    constexpr juce::uint32 odd = 0x00ff00ffu, half = 0x00800080u;
+    const juce::uint32 keep = 256u - a;
+    return ((((colour & odd) * a + (p & odd) * keep + half) >> 8) & odd)
+         | (((((colour >> 8) & odd) * a + ((p >> 8) & odd) * keep + half)) & ~odd);
+}
+
+class ColumnRaster
+{
+public:
+    using Columns = std::vector<float>;
+
+    /** The picture has changed: the next begin() asks for a new one. */
+    void invalidate() noexcept { dirty = true; }
+    /** Returns true if the picture has to be written (backdrop() first). */
+    bool begin (juce::Graphics&, const juce::Component& owner, float tall);
+    /** Shows the picture. */
+    void draw (juce::Graphics&);
+
+    int size() const noexcept { return width; }
+    float xAt (int column) const noexcept { return ((float) column + 0.5f - phase.x) / scale; }
+    float pixel() const noexcept { return 1.0f / scale; }
+
+    /** The window's backdrop behind the component. */
+    void backdrop();
+    /** Fills between two lines; the opacity goes from a0 at y0 to a1 at y1. `across` = opacity per column, 0 = a gap. */
+    void body (const Columns& top, const Columns& bottom, juce::Colour, float a0, float y0, float a1, float y1, const Columns& across);
+    void line (const Columns& y, float thickness, juce::Colour, float alpha, const Columns& across);
+    /** A soft light along a line. */
+    void glow (const Columns& y, float thickness, float blur, juce::Colour, float alpha, const Columns& across);
+    /** An upright hairline that fades towards both ends. */
+    void upright (float x, float y0, float y1, float alpha);
+
+private:
+    juce::Image image;
+    std::unique_ptr<juce::Image::BitmapData> data;
+    int width = 0, height = 0;
+    float scale = 0.0f;
+    juce::Point<float> phase;                      // where the component starts between two device pixels
+    bool dirty = true;
+    std::vector<juce::uint32> rows;                // the backdrop
+    Columns a, b, softA, softB;                    // scratch
+    std::vector<float> cells, cellScratch;
+    std::vector<int> spanFrom, spanTo;
+
+    void readBackdrop (const juce::Component&);
+    float toY (float y) const noexcept { return y * scale + phase.y; }
+    void place (const Columns& from, Columns& to, Columns& soft, const Columns& across) const;
+};
+
+inline bool ColumnRaster::begin (juce::Graphics& g, const juce::Component& owner, float tall)
 {
     const float wanted = juce::jlimit (1.0f, 2.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
     const auto where = pixelPhase (owner, wanted);
@@ -53,7 +96,7 @@ bool ColumnRaster::begin (juce::Graphics& g, const juce::Component& owner, float
 }
 
 /** The picture starts from the window's own backdrop, so that it has no edges: one colour per row, read off a narrow strip. */
-void ColumnRaster::readBackdrop (const juce::Component& owner)
+inline void ColumnRaster::readBackdrop (const juce::Component& owner)
 {
     auto* parent = owner.getParentComponent();
     const auto whole = parent != nullptr ? parent->getLocalBounds().toFloat() : owner.getLocalBounds().toFloat();
@@ -62,14 +105,14 @@ void ColumnRaster::readBackdrop (const juce::Component& owner)
     {
         juce::Graphics g (strip);
         g.addTransform (juce::AffineTransform::translation (0.0f, -top).scaled (scale).translated (0.0f, phase.y));
-        style::paintBackdrop (g, whole);
+        stag::style::paintBackdrop (g, whole);
     }
     const juce::Image::BitmapData pixels (strip, juce::Image::BitmapData::readOnly);
     rows.resize ((size_t) height);
     for (int y = 0; y < height; ++y) rows[(size_t) y] = pixels.getPixelColour (1, y).getARGB() | 0xff000000u;
 }
 
-void ColumnRaster::backdrop()
+inline void ColumnRaster::backdrop()
 {
     for (int row = 0; row < height; ++row)
     {
@@ -78,7 +121,7 @@ void ColumnRaster::backdrop()
     }
 }
 
-void ColumnRaster::draw (juce::Graphics& g)
+inline void ColumnRaster::draw (juce::Graphics& g)
 {
     data.reset();
     juce::Graphics::ScopedSaveState state (g);
@@ -89,7 +132,7 @@ void ColumnRaster::draw (juce::Graphics& g)
 
 /** A line in pixels, and how gently it may be cut off in each column: a steep stretch is spread over as many rows as it
     crosses. Lines don't reach over gaps. */
-void ColumnRaster::place (const Columns& from, Columns& to, Columns& soft, const Columns& across) const
+inline void ColumnRaster::place (const Columns& from, Columns& to, Columns& soft, const Columns& across) const
 {
     const auto n = (size_t) width;
     to.resize (n);
@@ -102,7 +145,7 @@ void ColumnRaster::place (const Columns& from, Columns& to, Columns& soft, const
     }
 }
 
-void ColumnRaster::body (const Columns& top, const Columns& bottom, juce::Colour colour, float a0, float y0, float a1, float y1, const Columns& across)
+inline void ColumnRaster::body (const Columns& top, const Columns& bottom, juce::Colour colour, float a0, float y0, float a1, float y1, const Columns& across)
 {
     place (top, a, softA, across);
     place (bottom, b, softB, across);
@@ -135,7 +178,7 @@ void ColumnRaster::body (const Columns& top, const Columns& bottom, juce::Colour
     }
 }
 
-void ColumnRaster::line (const Columns& y, float thickness, juce::Colour colour, float alpha, const Columns& across)
+inline void ColumnRaster::line (const Columns& y, float thickness, juce::Colour colour, float alpha, const Columns& across)
 {
     const float half = 0.5f * thickness * scale, full = juce::jmin (1.0f, 2.0f * half), beside = juce::jlimit (0.0f, 1.0f, half - 0.5f);
     const juce::uint32 ink = colour.getARGB() | 0xff000000u;
@@ -194,7 +237,7 @@ void ColumnRaster::line (const Columns& y, float thickness, juce::Colour colour,
     }
 }
 
-void ColumnRaster::glow (const Columns& y, float thickness, float blur, juce::Colour colour, float alpha, const Columns& across)
+inline void ColumnRaster::glow (const Columns& y, float thickness, float blur, juce::Colour colour, float alpha, const Columns& across)
 {
     // a wide stroke at low resolution, blurred with two boxes, laid over the picture
     const float cell = juce::jmax (1.0f, 0.5f * blur * scale);
@@ -308,7 +351,7 @@ void ColumnRaster::glow (const Columns& y, float thickness, float blur, juce::Co
     }
 }
 
-void ColumnRaster::upright (float x, float y0, float y1, float alpha)
+inline void ColumnRaster::upright (float x, float y0, float y1, float alpha)
 {
     const float at = x * scale + phase.x, half = juce::jmax (0.5f, 0.35f * scale);
     for (int column = juce::jmax (0, (int) std::floor (at - half)); column < juce::jmin (width, (int) std::ceil (at + half) + 1); ++column)
@@ -324,4 +367,4 @@ void ColumnRaster::upright (float x, float y0, float y1, float alpha)
     }
 }
 
-} // namespace stag
+} // namespace plain

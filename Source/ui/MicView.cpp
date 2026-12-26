@@ -88,7 +88,11 @@ MicView::MicView (StAgProcessor& p, ViewState& v)
     glass.setRadius (16.5f);
     glass.setBehindPainter ([this] (juce::Graphics& g) { stage.getPicture().paintBehindGlass (g); });
     stage.onGuitarChanged = [this] { glass.repaint(); };
-    for (juce::Component* c : { (juce::Component*) &stage, (juce::Component*) &glass, (juce::Component*) &panel, (juce::Component*) &cards, (juce::Component*) veil.get(), (juce::Component*) back.get() })
+    StillImage::keep (pane);
+    StillImage::keep (*back);
+    pane.addAndMakeVisible (glass);
+    pane.addAndMakeVisible (panel);
+    for (juce::Component* c : { (juce::Component*) &stage, (juce::Component*) &pane, (juce::Component*) &cards, (juce::Component*) veil.get(), (juce::Component*) back.get() })
         addAndMakeVisible (c);
     addChildComponent (*offer);
 }
@@ -101,7 +105,9 @@ juce::Component& MicView::getOffer() noexcept { return *offer; }
 void MicView::resized()
 {
     stage.setBounds (0, 0, MicStage::width, MicStage::height);
-    glass.setGlassBounds ({ (int) MicStage::freeWidth, 11, MicPanel::width, MicPanel::height });
+    const juce::Rectangle<int> onGlass ((int) MicStage::freeWidth, 11, MicPanel::width, MicPanel::height);
+    pane.setBounds (onGlass.expanded (st::FrostPane::margin));
+    glass.setGlassBounds (onGlass - pane.getPosition());
     panel.setBounds (glass.getGlassBounds());
     cards.setBounds (0, MicStage::height, getWidth(), MicCards::height);
     veil->setBounds (getLocalBounds());

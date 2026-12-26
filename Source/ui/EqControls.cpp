@@ -532,6 +532,7 @@ EqGainDial::EqGainDial (StAgProcessor& p, int band)
     setRimParameter (&range, "Range", false);
     setRimStyle (RimStyle::range);
     setTooltip (" ");
+    StillImage::keepLive (*this);
 }
 
 /** Small gains open up, so that a few dB are easy to see; the range of the dial stays +-24 dB. */
@@ -553,7 +554,7 @@ void EqGainDial::tick (float dynamicDb)
 {
     if (std::abs (dynamicDb - moved) < 0.03f) return;
     moved = dynamicDb;
-    repaint();
+    StillImage::repaintLive (*this);
 }
 
 void EqGainDial::paint (juce::Graphics& g)
@@ -700,17 +701,21 @@ EqThreshold::EqThreshold (StAgProcessor& p, int b) : ParameterControl (p.param (
     setTooltip ("Threshold: above it the dynamics of the band set in. Drag it by hand, double-click or A lets it find its own level");
     automatic = isOn (proc, ids::band (band, "dyn_auto"));
     shown = param.convertFrom0to1 (normValue);
+    StillImage::keepLive (*this);
 }
 
 void EqThreshold::tick (float levelDb, float thresholdDb, double dt)
 {
-    const float y0 = yFor (level), h0 = yFor (shown);
     level = juce::jmax (levelDb, level - 45.0f * (float) dt, -100.0f);
     const bool was = automatic;
     automatic = isOn (proc, ids::band (band, "dyn_auto"));
     const float wanted = automatic ? juce::jlimit (-80.0f, 0.0f, thresholdDb) : param.convertFrom0to1 (normValue);
     shown += dragging ? wanted - shown : (wanted - shown) * (1.0f - std::exp (-16.0f * (float) dt));
-    if (was != automatic || std::abs (yFor (level) - y0) > 0.2f || std::abs (yFor (shown) - h0) > 0.1f) repaint();
+    // against what is on the screen, not against the last frame: many small steps add up
+    if (was == automatic && std::abs (yFor (level) - drawnLevel) < 0.01f && std::abs (yFor (shown) - drawnMark) < 0.01f) return;
+    drawnLevel = yFor (level);
+    drawnMark = yFor (shown);
+    StillImage::repaintLive (*this);
 }
 
 void EqThreshold::paint (juce::Graphics& g)

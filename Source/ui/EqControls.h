@@ -1,5 +1,6 @@
 #pragma once
 #include "EqActions.h"
+#include "Still.h"
 
 namespace stag
 {
@@ -179,6 +180,7 @@ private:
     StAgProcessor& proc;
     int band;
     float level = -100.0f, shown = -30.0f, held = 0.0f, lastY = 0.0f;
+    float drawnLevel = -1.0f, drawnMark = -1.0f;         // heights on the screen
     bool automatic = true, dragging = false;
     float yFor (float db) const noexcept { return juce::jmap (juce::jlimit (-80.0f, 0.0f, db), -80.0f, 0.0f, (float) getHeight() - 4.0f, 4.0f); }
     void setAutomatic (bool);

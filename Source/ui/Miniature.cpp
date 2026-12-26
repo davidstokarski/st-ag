@@ -79,11 +79,26 @@ void CardFeed::tick (double dt)
     ease (compressorIn, juce::jmax (-100.0f, compressor.inDb), 30.0f, 7.0f);
     ease (reduction, e.comp.reductionDb.load(), 9.0f, 26.0f);
     ease (loudness, juce::jlimit (0.0f, 1.0f, (compressor.inDb + 54.0f) / 46.0f), 14.0f, 3.0f);
-    if (compressor.inDb > -66.0f || resonance > 0.05f) phase = std::fmod (phase + (float) dt * 0.11f, 1.0f);     // the waves rest with the guitar
+    const bool sounds = compressor.inDb > -66.0f || resonance > 0.05f;
+    if (sounds) phase = std::fmod (phase + (float) dt * 0.11f, 1.0f);                   // the waves rest with the guitar
+    // and so does the chorus; when the sound comes back its picture catches up with it
+    auto shortest = [] (float turn) { return turn - std::round (turn); };
+    const float swing = e.chorus.phase.load();
+    if (! sounds && chorus < 0.01f) behind = shortest (sway - swing);
+    else
+    {
+        behind *= std::exp (-6.0f * (float) dt);
+        if (std::abs (behind) < 0.001f) behind = 0.0f;
+        sway = swing + behind;
+    }
 }
 
 //==============================================================================
-Miniature::Miniature (StAgProcessor& p, const CardFeed& f, ModuleId m) : proc (p), feed (f), module (m) { setInterceptsMouseClicks (false, false); }
+Miniature::Miniature (StAgProcessor& p, const CardFeed& f, ModuleId m) : proc (p), feed (f), module (m)
+{
+    setInterceptsMouseClicks (false, false);
+    StillImage::keepLive (*this);
+}
 
 int Miniature::numBars() const
 {
@@ -152,7 +167,7 @@ void Miniature::describe (std::vector<float>& s) const
             s.insert (s.end(), { (float) p.widen.type, p.widen.width, live * round (feed.mid, 60.0f), live * round (feed.side, 60.0f) });
             break;
         case ModuleId::chorus:
-            s.insert (s.end(), { p.chorus.mix, p.chorus.depth, p.chorus.width, live * round (proc.getEngine().chorus.phase.load(), 120.0f), live * round (feed.phase, 240.0f) });
+            s.insert (s.end(), { p.chorus.mix, p.chorus.depth, p.chorus.width, live * round (feed.sway, 120.0f), live * round (feed.phase, 240.0f) });
             break;
         case ModuleId::delay:
             s.insert (s.end(), { p.delay.mix, p.delay.feedback, p.delay.width, p.delay.seconds, p.delay.pingPong ? 1.0f : 0.0f, live * round (feed.delay, 30.0f) });
@@ -173,7 +188,7 @@ void Miniature::tick (double dt, bool isLit)
     describe (now);
     if (now == shown) return;
     shown = now;
-    repaint();
+    StillImage::repaintLive (*this);
 }
 
 void Miniature::paint (juce::Graphics& g)
@@ -181,7 +196,6 @@ void Miniature::paint (juce::Graphics& g)
     ++paints;
     const auto r = area();
     if (! lit) g.beginTransparencyLayer (0.5f);
-    style::paintWell (g, r, 7.6f);
     switch (module)
     {
         case ModuleId::deNoise:  paintNoise (g, r); break;
@@ -198,6 +212,20 @@ void Miniature::paint (juce::Graphics& g)
         default: break;
     }
     if (! lit) g.endTransparencyLayer();
+}
+
+void Miniature::paintGround (juce::Graphics& g, std::vector<float> key, const std::function<void (juce::Graphics&)>& more) const
+{
+    ground.paint (g, *this, getLocalBounds(), { std::move (key), {} }, [&] (juce::Graphics& into)
+    {
+        style::paintWell (into, area(), 7.6f);
+        if (more) more (into);
+    });
+}
+
+void Miniature::paintFront (juce::Graphics& g, std::vector<float> key, const std::function<void (juce::Graphics&)>& draw) const
+{
+    front.paint (g, *this, getLocalBounds(), { std::move (key), {} }, draw);
 }
 
 //==============================================================================
@@ -217,13 +245,19 @@ void Miniature::paintNoise (juce::Graphics& g, juce::Rectangle<float> r) const
         const float tone = lit ? barHeight (i) : 0.28f + 0.5f * vary (i + 4);
         if (tone > 0.03f) mark (tones, x, hiss - 1.9f * k, line - 2.0f - tone * room, 1.9f * k);
     }
-    g.setColour (resting.withAlpha (1.0f - 0.55f * p.amount * p.amount));
-    g.fillPath (noise);
+    paintGround (g, { p.amount, high }, [&] (juce::Graphics& into)
+    {
+        into.setColour (resting.withAlpha (1.0f - 0.55f * p.amount * p.amount));
+        into.fillPath (noise);
+    });
     g.setColour (warm());
     g.fillPath (tones);
-    for (float x = x0 - 2.0f; x < r.getRight() - 6.8f; x += 4.45f) dashes.addRoundedRectangle (x, line - 0.55f, 2.2f, 1.1f, 0.55f);
-    g.setColour (purple().withAlpha (0.35f + 0.5f * juce::jmin (1.0f, p.amount * 4.0f)));
-    g.fillPath (dashes);
+    paintFront (g, { p.amount, high }, [&] (juce::Graphics& into)
+    {
+        for (float x = x0 - 2.0f; x < r.getRight() - 6.8f; x += 4.45f) dashes.addRoundedRectangle (x, line - 0.55f, 2.2f, 1.1f, 0.55f);
+        into.setColour (purple().withAlpha (0.35f + 0.5f * juce::jmin (1.0f, p.amount * 4.0f)));
+        into.fillPath (dashes);
+    });
 }
 
 /** Bars of the range squeaks live in. What is caught lights up, the part that is taken away stays as a shadow above it. */
@@ -232,6 +266,7 @@ void Miniature::paintSqueak (juce::Graphics& g, juce::Rectangle<float> r) const
     const auto p = proc.readSettings().squeak;
     const int n = numBars();
     const float k = weight(), x0 = r.getX() + 8.3f, pitch = (r.getWidth() - 16.6f) / (float) (n - 1), ground = r.getBottom() - 6.4f * k, room = ground - r.getY() - 9.0f;
+    paintGround (g, {});
     juce::Path in, out;                         // bars that caught nothing, in the range and outside it
     for (int i = 0; i < n; ++i)
     {
@@ -270,8 +305,12 @@ void Miniature::paintBody (juce::Graphics& g, juce::Rectangle<float> r) const
         return path;
     };
     const auto edge = ring (1.0f);
-    g.setColour (juce::Colours::white.withAlpha (0.05f).overlaidWith (style::liveColour().withAlpha (0.28f * boom)));
-    g.fillPath (edge);
+    const std::vector<float> looks { (float) p.guitar.shape, unit };
+    paintGround (g, { looks[0], looks[1], boom }, [&] (juce::Graphics& into)
+    {
+        into.setColour (juce::Colours::white.withAlpha (0.05f).overlaidWith (style::liveColour().withAlpha (0.28f * boom)));
+        into.fillPath (edge);
+    });
     const int rings = k > 1.0f ? 6 : 4;
     for (int i = 0; i < rings; ++i)
     {
@@ -280,13 +319,16 @@ void Miniature::paintBody (juce::Graphics& g, juce::Rectangle<float> r) const
         g.setColour (purple().withAlpha ((0.16f + 0.34f * juce::jmin (1.0f, p.amount * 1.8f) + 0.32f * breath) * (1.15f - 0.7f * at)));
         g.strokePath (ring (juce::jmin (0.95f, inset)), juce::PathStrokeType (0.95f * k, juce::PathStrokeType::curved));
     }
-    g.setColour (warm());
-    g.strokePath (edge, juce::PathStrokeType (1.5f * k, juce::PathStrokeType::curved));
-    const auto hole = juce::Rectangle<float> (2.0f * guitar::holeRadius * unit, 2.0f * guitar::holeRadius * unit).withCentre ({ middle.x + (0.63f - 0.5f) * unit, middle.y });
-    g.setColour (juce::Colour (0xff0d0c0f));
-    g.fillEllipse (hole);
-    g.setColour (warm());
-    g.drawEllipse (hole, 1.35f * k);
+    paintFront (g, looks, [&] (juce::Graphics& into)
+    {
+        into.setColour (warm());
+        into.strokePath (edge, juce::PathStrokeType (1.5f * k, juce::PathStrokeType::curved));
+        const auto hole = juce::Rectangle<float> (2.0f * guitar::holeRadius * unit, 2.0f * guitar::holeRadius * unit).withCentre ({ middle.x + (0.63f - 0.5f) * unit, middle.y });
+        into.setColour (juce::Colour (0xff0d0c0f));
+        into.fillEllipse (hole);
+        into.setColour (warm());
+        into.drawEllipse (hole, 1.35f * k);
+    });
 }
 
 /** The curve that is heard: the profile as a purple layer, the sum of both layers as a line. */
@@ -298,19 +340,33 @@ void Miniature::paintEq (juce::Graphics& g, juce::Rectangle<float> r) const
     const bool known = eq.profile.hasMeasured();
     const double fs = proc.getSampleRateOrDefault();
     const float k = weight(), x0 = r.getX() + 5.5f, x1 = r.getRight() - 5.5f, mid = r.getCentreY(), half = r.getHeight() * 0.5f - 7.0f;
-    constexpr int steps = 56;
-    std::array<float, steps + 1> profile {}, sum {};
-    std::array<float, limits::numBands> moved {};
-    for (int b = 0; b < limits::numBands; ++b) moved[(size_t) b] = lit && p.bands[(size_t) b].isDynamic() ? eq.dynamicDb (b) : 0.0f;
-    for (int i = 0; i <= steps; ++i)
+    constexpr int steps = Curve::steps;
+    auto hzAt = [] (int i) { return 30.0f * std::pow (16000.0f / 30.0f, (float) i / steps); };
+    auto movesNow = [&] (int b) { return lit && p.bands[(size_t) b].isDynamic(); };
+    // worked out when something was set; only bands that move with the music are added every time
+    if (! curve.ready || ! (curve.params.profile == p.profile) || curve.params.bands != p.bands || curve.params.manualOn != p.manualOn || ! juce::exactlyEqual (curve.params.scale, p.scale)
+        || curve.known != known || curve.measured != measured || ! juce::exactlyEqual (curve.sampleRate, fs) || curve.lit != lit)
     {
-        const float hz = 30.0f * std::pow (16000.0f / 30.0f, (float) i / steps);
-        profile[(size_t) i] = Profile::appliedDb (measured, known, p.profile, hz);
-        sum[(size_t) i] = profile[(size_t) i];
-        if (p.manualOn)
-            for (int b = 0; b < limits::numBands; ++b)
-                if (p.bands[(size_t) b].isActive()) sum[(size_t) i] += Eq::bandDb (p.bands[(size_t) b], p.scale, moved[(size_t) b], fs, hz);
+        curve.ready = true;
+        curve.params = p;
+        curve.known = known;
+        curve.measured = measured;
+        curve.sampleRate = fs;
+        curve.lit = lit;
+        for (int i = 0; i <= steps; ++i)
+        {
+            curve.profile[(size_t) i] = curve.sum[(size_t) i] = Profile::appliedDb (measured, known, p.profile, hzAt (i));
+            if (p.manualOn)
+                for (int b = 0; b < limits::numBands; ++b)
+                    if (p.bands[(size_t) b].isActive() && ! movesNow (b)) curve.sum[(size_t) i] += Eq::bandDb (p.bands[(size_t) b], p.scale, 0.0f, fs, hzAt (i));
+        }
     }
+    const auto& profile = curve.profile;
+    auto sum = curve.sum;
+    if (p.manualOn)
+        for (int b = 0; b < limits::numBands; ++b)
+            if (p.bands[(size_t) b].isActive() && movesNow (b))
+                for (int i = 0; i <= steps; ++i) sum[(size_t) i] += Eq::bandDb (p.bands[(size_t) b], p.scale, eq.dynamicDb (b), fs, hzAt (i));
     auto line = [&] (const std::array<float, steps + 1>& db)
     {
         juce::Path path;
@@ -322,15 +378,19 @@ void Miniature::paintEq (juce::Graphics& g, juce::Rectangle<float> r) const
         return path;
     };
     auto area = [&] (juce::Path path) { path.lineTo (x1, mid); path.lineTo (x0, mid); path.closeSubPath(); return path; };
-    g.setColour (juce::Colours::white.withAlpha (0.1f));
-    g.fillRect (x0, mid - 0.35f, x1 - x0, 0.7f);
-    if (known && p.profile.on && p.profile.blend > 0.005f)
+    const bool layer = known && p.profile.on && p.profile.blend > 0.005f;
+    std::vector<float> key { layer ? 1.0f : 0.0f };
+    if (layer) key.insert (key.end(), profile.begin(), profile.end());
+    paintGround (g, std::move (key), [&] (juce::Graphics& into)
     {
-        g.setColour (purple().withAlpha (0.2f));
-        g.fillPath (area (line (profile)));
-        g.setColour (purple().withAlpha (0.6f));
-        g.strokePath (line (profile), stroke (0.95f * k));
-    }
+        into.setColour (juce::Colours::white.withAlpha (0.1f));
+        into.fillRect (x0, mid - 0.35f, x1 - x0, 0.7f);
+        if (! layer) return;
+        into.setColour (purple().withAlpha (0.2f));
+        into.fillPath (area (line (profile)));
+        into.setColour (purple().withAlpha (0.6f));
+        into.strokePath (line (profile), stroke (0.95f * k));
+    });
     g.setColour (warm().withAlpha (0.08f));
     g.fillPath (area (line (sum)));
     g.setColour (warm());
@@ -358,28 +418,31 @@ void Miniature::paintCompress (juce::Graphics& g, juce::Rectangle<float> r) cons
         }
         return path;
     };
-    int knee = 0;
-    while (knee < steps && held (lo * (1.0f - (float) knee / steps)) > -0.25f) ++knee;
-    if (knee < steps)
+    paintGround (g, { (float) p.type, p.amount }, [&] (juce::Graphics& into)
     {
-        auto taken = line (1.0f, knee);
-        taken.lineTo (px (0.0f), py (0.0f));
-        taken.closeSubPath();
-        g.setColour (style::liveColour().withAlpha (0.22f));
-        g.fillPath (taken);
-        g.setColour (purple().withAlpha (0.48f));
-        for (float part : { 0.34f, 0.67f }) g.strokePath (line (part, knee), juce::PathStrokeType (0.9f * k));
-        juce::Path dashes;
-        const float pattern[] = { 2.0f, 2.6f };
-        juce::Path straight;
-        straight.startNewSubPath (px (lo * (1.0f - (float) knee / steps)), py (lo * (1.0f - (float) knee / steps)));
-        straight.lineTo (px (0.0f), py (0.0f));
-        juce::PathStrokeType (0.85f).createDashedStroke (dashes, straight, pattern, 2);
-        g.setColour (grey.withAlpha (0.8f));
-        g.fillPath (dashes);
-    }
-    g.setColour (warm());
-    g.strokePath (line (1.0f, 0), stroke (1.6f * k));
+        int knee = 0;
+        while (knee < steps && held (lo * (1.0f - (float) knee / steps)) > -0.25f) ++knee;
+        if (knee < steps)
+        {
+            auto taken = line (1.0f, knee);
+            taken.lineTo (px (0.0f), py (0.0f));
+            taken.closeSubPath();
+            into.setColour (style::liveColour().withAlpha (0.22f));
+            into.fillPath (taken);
+            into.setColour (purple().withAlpha (0.48f));
+            for (float part : { 0.34f, 0.67f }) into.strokePath (line (part, knee), juce::PathStrokeType (0.9f * k));
+            juce::Path dashes;
+            const float pattern[] = { 2.0f, 2.6f };
+            juce::Path straight;
+            straight.startNewSubPath (px (lo * (1.0f - (float) knee / steps)), py (lo * (1.0f - (float) knee / steps)));
+            straight.lineTo (px (0.0f), py (0.0f));
+            juce::PathStrokeType (0.85f).createDashedStroke (dashes, straight, pattern, 2);
+            into.setColour (grey.withAlpha (0.8f));
+            into.fillPath (dashes);
+        }
+        into.setColour (warm());
+        into.strokePath (line (1.0f, 0), stroke (1.6f * k));
+    });
     const float in = lit ? juce::jlimit (lo, 0.0f, feed.compressorIn) : lo;
     if (const float there = juce::jlimit (0.0f, 1.0f, (in - lo) / 6.0f); there > 0.01f)
     {
@@ -408,8 +471,11 @@ void Miniature::paintSaturate (juce::Graphics& g, juce::Rectangle<float> r) cons
     auto between = driven;
     for (int i = steps; i >= 0; --i) between.lineTo (x0 + (x1 - x0) * (float) i / steps, a[(size_t) i]);
     between.closeSubPath();
-    g.setColour (juce::Colours::white.withAlpha (0.1f));
-    g.fillRect (x0, mid - 0.35f, x1 - x0, 0.7f);
+    paintGround (g, {}, [&] (juce::Graphics& into)
+    {
+        into.setColour (juce::Colours::white.withAlpha (0.1f));
+        into.fillRect (x0, mid - 0.35f, x1 - x0, 0.7f);
+    });
     g.setColour (style::liveColour().withAlpha (0.32f));
     g.fillPath (between);
     g.setColour (purple().withAlpha (0.62f));
@@ -427,10 +493,13 @@ void Miniature::paintWiden (juce::Graphics& g, juce::Rectangle<float> r) const
     const bool big = radius > 40.0f;
     const float inner = (big ? 0.3f : 0.25f) * radius;
     const juce::Point<float> c (r.getCentreX(), r.getBottom() - 7.5f * (big ? 1.35f : 1.0f));
-    juce::Path arc;
-    arc.addCentredArc (c.x, c.y, radius, radius, 0.0f, -0.472f * pi, 0.472f * pi, true);
-    g.setColour (juce::Colours::white.withAlpha (0.1f));
-    g.strokePath (arc, juce::PathStrokeType (0.85f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    paintGround (g, {}, [&] (juce::Graphics& into)
+    {
+        juce::Path arc;
+        arc.addCentredArc (c.x, c.y, radius, radius, 0.0f, -0.472f * pi, 0.472f * pi, true);
+        into.setColour (juce::Colours::white.withAlpha (0.1f));
+        into.strokePath (arc, juce::PathStrokeType (0.85f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    });
     const int rays = big ? 23 : 17;                                                    // on each side
     const float mid = lit ? 0.25f + 0.75f * feed.mid : 0.75f, side = juce::jmin (1.0f, p.width * 1.9f) * (lit ? 0.3f + 0.7f * juce::jmax (feed.side, 0.6f * feed.mid) : 0.8f);
     for (int i = -rays; i <= rays; ++i)
@@ -453,7 +522,7 @@ void Miniature::paintChorus (juce::Graphics& g, juce::Rectangle<float> r) const
 {
     const auto p = proc.readSettings().chorus;
     const float k = weight(), x0 = r.getX() + 0.108f * r.getWidth(), x1 = r.getRight() - 0.1f * r.getWidth(), mid = r.getCentreY(), half = 0.2785f * r.getHeight(), twoPi = juce::MathConstants<float>::twoPi;
-    const float sway = lit ? std::sin (twoPi * proc.getEngine().chorus.phase.load()) : 0.0f;
+    const float sway = lit ? std::sin (twoPi * feed.sway) : 0.0f;
     const float apart = 0.1f + 0.2f * juce::jmin (1.0f, 0.5f + p.depth) * (1.0f + 0.45f * sway * p.depth), on = lit ? feed.phase : 0.0f;
     constexpr int steps = 64;
     auto wave = [&] (float shift, float size)
@@ -468,6 +537,7 @@ void Miniature::paintChorus (juce::Graphics& g, juce::Rectangle<float> r) const
         return path;
     };
     const float strength = 0.45f + 0.55f * juce::jmin (1.0f, p.mix * 5.0f);
+    paintGround (g, {});
     for (auto [colour, shift, strong] : { std::tuple<juce::Colour, float, float> { purple(), 0.0f, strength }, { warm(), apart, 1.0f } })
     {
         int thread = 0;
@@ -483,10 +553,13 @@ void Miniature::paintDelay (juce::Graphics& g, juce::Rectangle<float> r) const
     const auto p = proc.readSettings().delay;
     const float k = weight(), mid = r.getCentreY(), half = 0.4125f * r.getHeight(), gap = 1.9f * k, w = 2.9f * k, x0 = r.getX() + 7.3f * k, last = r.getRight() - 6.0f * k;
     const float pitch = 11.2f * k * juce::jlimit (0.62f, 1.6f, std::pow (p.seconds / 0.375f, 0.4f));
-    g.setColour (juce::Colours::white.withAlpha (0.1f));
-    g.fillRect (x0 + 0.5f, mid - 0.35f, last - x0 - 2.0f, 0.7f);
-    mark (g, x0, mid - gap, mid - gap - half, w, dry);
-    mark (g, x0, mid + gap, mid + gap + half, w, dry);
+    paintGround (g, {}, [&] (juce::Graphics& into)
+    {
+        into.setColour (juce::Colours::white.withAlpha (0.1f));
+        into.fillRect (x0 + 0.5f, mid - 0.35f, last - x0 - 2.0f, 0.7f);
+        mark (into, x0, mid - gap, mid - gap - half, w, dry);
+        mark (into, x0, mid + gap, mid + gap + half, w, dry);
+    });
     const float first = 0.55f + 0.45f * juce::jmin (1.0f, 2.0f * p.mix), ratio = std::pow (juce::jmax (0.0f, p.feedback), 0.35f);
     const int most = juce::jmax (1, (int) ((last - x0) / pitch));
     float size = p.mix > 0.001f ? first : 0.0f;
@@ -508,7 +581,7 @@ void Miniature::paintReverb (juce::Graphics& g, juce::Rectangle<float> r) const
     const auto p = proc.readSettings().reverb;
     const float k = weight(), mid = r.getCentreY(), x0 = r.getX() + 8.9f * k, pitch = 4.29f * k, w = 2.1f * k;
     const float full = 0.795f * r.getHeight() * (0.75f + 0.25f * juce::jmin (1.0f, p.mix / 0.28f)) * (p.mix > 0.001f ? 1.0f : 0.0f);
-    mark (g, x0, mid - 0.39f * r.getHeight(), mid + 0.39f * r.getHeight(), 3.6f * k, dry);
+    paintGround (g, {}, [&] (juce::Graphics& into) { mark (into, x0, mid - 0.39f * r.getHeight(), mid + 0.39f * r.getHeight(), 3.6f * k, dry); });
     const float start = x0 + 8.2f * k + pitch * juce::jlimit (0.0f, 2.0f, (p.preDelayMs - 15.0f) / 60.0f), fall = 0.75f * std::pow (1.6f / juce::jmax (0.1f, p.decay), 0.75f);
     const int n = juce::jmax (1, (int) ((r.getRight() - 6.0f * k - start) / pitch) + 1);
     static constexpr float uneven[] = { 1.0f, 1.0f, 1.0f, 0.96f, 0.98f, 1.03f, 0.82f, 1.04f, 0.82f, 0.98f, 0.9f };

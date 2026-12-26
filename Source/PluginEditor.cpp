@@ -34,6 +34,7 @@ StAgEditor::StAgEditor (StAgProcessor& p)
     view.addChangeListener (this);
     dim.snap (isOn (proc, ids::bypass) ? 1.0f : 0.0f);
     content.addMouseListener (this, true);         // a click elsewhere closes the presets
+    repaints = OneRepaint::install (content);
     clock = std::make_unique<st::FrameClock> (content, [this] (double dt) { onFrame (dt); });
     relayout();
 }
@@ -59,6 +60,7 @@ void StAgEditor::showViews()
 
 void StAgEditor::onFrame (double dt)
 {
+    const OneRepaint::Frame together (repaints);
     strip.tick (dt);
     effects.setTarget (view.showsEffects() ? 1.0f : 0.0f);
     if (effects.tick (dt, 14.0f)) showViews();
@@ -91,7 +93,7 @@ void StAgEditor::paintBackground (juce::Graphics& g, juce::Rectangle<int> area)
     if (backdrop.isNull() || std::abs (pixelScale - backdropScale) > 0.01f)
     {
         backdropScale = pixelScale;
-        backdrop = juce::Image (juce::Image::RGB, juce::roundToInt ((float) full.getWidth() * pixelScale), juce::roundToInt ((float) full.getHeight() * pixelScale), false);
+        backdrop = juce::Image (juce::Image::RGB, juce::roundToInt ((float) full.getWidth() * pixelScale), juce::roundToInt ((float) full.getHeight() * pixelScale), true);   // (its last row may be half covered)
         juce::Graphics bg (backdrop);
         bg.addTransform (juce::AffineTransform::scale (pixelScale));
         style::paintBackdrop (bg, full.toFloat());

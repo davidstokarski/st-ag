@@ -1,6 +1,6 @@
 #pragma once
 #include "EqActions.h"
-#include "EqRaster.h"
+#include "ColumnRaster.h"
 
 namespace stag
 {
@@ -50,6 +50,8 @@ public:
     ModuleId shownEffect() const noexcept { return effect; }
     void typeValue (int band, int field = 0);
     juce::TextEditor* getEntry() const noexcept { return entry.get(); }
+    /** All that is kept from one frame to the next is made anew. */
+    void forgetPictures();
 
 private:
     using Columns = ColumnRaster::Columns;
@@ -97,17 +99,36 @@ private:
     // Compress: its level over time
     st::HistoryReader history;
     st::SmoothScroll scroll;
+    st::LevelHistory::Frame lastLevel { -60.0f, -60.0f, 0.0f };    // the newest level that can be told from the one before, and since when
+    int64_t levelSince = 0;
+    bool levelsStill = false;
+    static constexpr double levelSeconds = 6.0;           // how far back it looks
     struct Moment { float in = 0.0f, out = 0.0f, gain = 0.0f; };
     std::vector<Moment> moments, slopes;
     Columns levelIn, levelOut, levelGain, levelAcross, gainAcross;
 
     Columns a, b, c, across, everywhere, bottomLine;     // scratch
 
+    // The curves column by column: worked out when they have changed, not for every frame
+    std::array<Columns, 5> sumY;
+    Columns afterY, beforeY, matchY, profileY, stillY, farY, rangeTop, rangeLow, rangePart, rangeDots, effectY;
+    bool curvesMoved = true, layerMoved = true, effectMoved = true, rangePlaced = false;
+    float curvesCount = 0.0f;                            // another number whenever one of them was placed again
+    std::array<float, 3> placedFor {};                   // the columns they were worked out for
+    std::vector<float> frontKey (bool sumOnly) const;
+    void placeCurves();
+    struct ProfileLight { float tab = 0.0f, there = 0.0f, raw = 0.0f; };       // on its own tab, the curve, what it was made from
+    ProfileLight profileLight() const;
+    float highestPoint (float levels, bool withHistory) const;
+
     int numSamples() const noexcept { return (int) hz.size(); }
     float sampleAt (const Samples&, float x) const noexcept;
     bool updateCurves (double dt);
     void catchUp();
-    bool updateEffect (double dt);
+    /** all: something changed that may lie anywhere. moves: only what lies in the moving part of the picture. */
+    struct Changes { bool all = false, moves = false; };
+    Changes updateEffect (double dt);
+    bool levelsRest (int fresh);
     void addUp();
     void toColumns (const Samples& db, Columns& y) const;
     void toColumns (const Samples& db, Columns& y, float lowest, float highest) const;
@@ -118,24 +139,30 @@ private:
 
     // the picture
     void render();
-    void renderGrid();
+    void renderGrid (float levels);
+    void readSpectrum (const st::SpectrumAnalyzer&, Columns& y) const;
     void renderSpectrum (float strength, float beforeStrength);
     void renderProfile();
     void renderListening();
     void renderSum();
     void renderEffect();
-    void renderGain (const Samples& db, float strength);
+    void renderGain (float strength);
     void renderEdge (float lowHz, float highHz, float strength);
-    void renderLevels (float strength);
+    void renderLevels (float strength, bool withHistory);
     bool sampleHistory();
     float levelY (float db) const noexcept { return juce::jmap (juce::jlimit (-60.0f, 0.0f, db), -60.0f, 0.0f, (float) freeHeight - 14.0f, 34.0f); }
     /** Where the learned noise lies: on the scale of the spectrum, above the floor. */
     float noiseY() const noexcept { return juce::jlimit (60.0f, (float) freeHeight - 12.0f, juce::jmap (noiseFloor, -84.0f, -14.0f, (float) freeHeight + 1.0f, 44.0f)); }
     void refresh();
+    void repaintMoving (bool handlesToo);
+    int unseen = 0;                                      // pictures in a row that nobody has drawn
 
     // on top of it
-    juce::Image scaleImage;
-    float scaleImageScale = 0.0f, scaleImageLevels = -1.0f;
+    StillPicture frequencies, gains;
+    std::array<StillPicture, 2> edgeNames;
+    std::array<StillPicture, limits::numBands> handlePictures;
+    juce::Rectangle<int> handlesAt;                      // as they were drawn last
+    juce::Rectangle<int> handleArea() const;
     void paintScales (juce::Graphics&);
     void paintHandles (juce::Graphics&);
     void paintRange (juce::Graphics&);

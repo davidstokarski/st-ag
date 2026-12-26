@@ -53,11 +53,11 @@ namespace
     }
 }
 
-/** The picture of the open effect. Another one waits until the last has faded. Returns true when something in it moves. */
-bool EqDisplay::updateEffect (double dt)
+/** The picture of the open effect. Another one waits until the last has faded. */
+EqDisplay::Changes EqDisplay::updateEffect (double dt)
 {
     const auto wanted = view.openCard();
-    bool moves = false;
+    Changes now;
     if (effect != wanted)
     {
         effectIn.setTarget (0.0f);
@@ -67,24 +67,27 @@ bool EqDisplay::updateEffect (double dt)
             effectIn.snap (0.0f);
             effectDb.assign (hz.size(), 0.0f);
             effectOn.snap (isOnNow (settings, effect) ? 1.0f : 0.0f);
-            moves = true;
+            effectMoved = now.all = true;
         }
     }
     if (effect == wanted) effectIn.setTarget (effect == ModuleId::eq ? 0.0f : 1.0f);
-    moves = effectIn.tick (dt, effectIn.target < 0.5f ? 22.0f : 12.0f) || moves;
-    if (effect == ModuleId::eq) return moves;
+    now.all = effectIn.tick (dt, effectIn.target < 0.5f ? 22.0f : 12.0f) || now.all;
+    if (effect == ModuleId::eq) return now;
 
     effectOn.setTarget (isOnNow (settings, effect) ? 1.0f : 0.0f);
-    moves = effectOn.tick (dt, 12.0f) || moves;
+    now.all = effectOn.tick (dt, 12.0f) || now.all;
     const auto& engine = proc.getEngine();
     if (effect == ModuleId::compress)
     {
-        history.update();
+        const int fresh = history.update();
         const double was = scroll.getPosition();
         scroll.update (dt, history.end(), history.getFrameRate());
         const float threshold = Compress::thresholdDb (settings.comp);
-        moves = moves || ! juce::exactlyEqual (std::exchange (effectMarks[0], threshold), threshold);
-        return moves || std::abs (scroll.getPosition() - was) > 1.0e-6;
+        now.moves = ! juce::exactlyEqual (std::exchange (effectMarks[0], threshold), threshold);
+        // it scrolls for as long as blocks come in, with silence in them as well: that alone is nothing to see
+        const bool rests = levelsRest (fresh);
+        now.moves = now.moves || (! rests && std::abs (scroll.getPosition() - was) > 1.0e-6);
+        return now;
     }
     if (hasGainCurve (effect))
     {
@@ -99,20 +102,43 @@ bool EqDisplay::updateEffect (double dt)
             effectDb[k] += move;
             most = juce::jmax (most, std::abs (move));
         }
-        moves = moves || most > 0.003f;
+        if (most > 0.0f) effectMoved = true;
+        now.moves = most > 0.003f;
     }
     if (effect == ModuleId::deNoise)
     {
         const float known = engine.noise.noiseFloorDb();
         const float was = noiseFloor;
         noiseFloor = known <= -119.0f || was <= -119.0f ? known : was + (known - was) * (1.0f - std::exp (-6.0f * (float) dt));
-        moves = moves || std::abs (noiseFloor - was) > 0.01f;
+        now.all = now.all || std::abs (noiseFloor - was) > 0.01f;
     }
     const auto edges = edgesOf (settings, effect);
     const bool boom = effect == ModuleId::body && settings.body.boom > 0.001f;
     const std::array<float, 4> marks { edges.low, edges.high, boom ? engine.body.boomHz.load() : 0.0f, boom ? engine.body.boomDb.load() : 0.0f };
-    if (marks != effectMarks) { effectMarks = marks; moves = true; }
-    return moves;
+    if (marks != effectMarks) { effectMarks = marks; now.all = true; }
+    return now;
+}
+
+/** True while the levels look the same wherever they have scrolled to: silence, or one level from edge to edge. */
+bool EqDisplay::levelsRest (int fresh)
+{
+    constexpr float lowest = -60.0f;
+    auto seen = [] (float db) { return db <= -59.5f ? lowest : juce::jmin (0.0f, db); };
+    auto differs = [] (float x, float y) { return std::abs (x - y) > 0.03f; };
+    for (int64_t f = (int64_t) history.end() - juce::jmin (fresh, history.size()); f < (int64_t) history.end(); ++f)
+    {
+        const auto& frame = history.at ((uint32_t) f);
+        const st::LevelHistory::Frame now { seen (frame.inDb), seen (frame.outDb), juce::jmin (0.0f, frame.grDb) };
+        if (! differs (now.inDb, lastLevel.inDb) && ! differs (now.outDb, lastLevel.outDb) && ! differs (now.grDb, lastLevel.grDb)) continue;
+        lastLevel = now;
+        levelSince = f;
+    }
+    const auto oldest = (int64_t) (scroll.getPosition() - levelSeconds * history.getFrameRate() * 1.05) - 4;
+    const bool nothing = lastLevel.inDb <= lowest && lastLevel.outDb <= lowest && lastLevel.grDb > -0.03f;
+    const bool was = levelsStill;
+    levelsStill = levelSince < oldest && (nothing || (int64_t) history.begin() < oldest);
+    if (history.size() < 2 || (nothing && levelSince == 0)) levelsStill = true;
+    return levelsStill && was;                           // (the last bit of it leaves the picture first)
 }
 
 //==============================================================================
@@ -132,24 +158,133 @@ void EqDisplay::render()
     everywhere.assign (n, 1.0f);
     bottomLine.assign (n, tall() + 6.0f);
     const float levels = effect == ModuleId::compress ? smoothstep (effectIn.current) : 0.0f;
-    raster.backdrop();
-    renderGrid();
+    if (raster.ground ({ tall(), levels }))
+    {
+        raster.backdrop();
+        renderGrid (levels);
+    }
 
     // fades a little where the numbers are read
     across.resize (n);
     for (size_t i = 0; i < n; ++i) across[i] = 1.0f - 0.35f * clamp01 ((raster.xAt ((int) i) - w + 70.0f) / 40.0f);
+    placeCurves();
+    if (levels < 1.0f) { readSpectrum (after, afterY); readSpectrum (before, beforeY); }
+    const bool history_ = levels > 0.0f && sampleHistory();
+    raster.moving (highestPoint (levels, history_), tall());
+
     if (levels < 1.0f) renderSpectrum (1.0f - levels, 1.0f - levels);
-    if (levels > 0.0f) renderLevels (levels * (0.4f + 0.6f * effectOn.current));
-    renderProfile();
-    renderEffect();
-    renderListening();
-    renderSum();
+    if (levels > 0.0f) renderLevels (levels * (0.4f + 0.6f * effectOn.current), history_);
+    // The curves stand still while nobody touches them. An effect whose own curve moves with the music lies between them, and
+    // so does what is heard while it listens.
+    const bool moving = listenIn.current > 0.0f || (effect != ModuleId::eq && effectIn.current > 0.0f && (hasGainCurve (effect) || effect == ModuleId::deNoise));
+    auto layers = [this] { renderProfile(); renderEffect(); renderListening(); };
+    if (moving) layers();
+    auto inFront = [&] { if (! moving) layers(); renderSum(); };
+    // (a single thin line is drawn faster than it is looked up)
+    const auto edges = edgesOf (settings, effect);
+    const bool glows = front.current * (1.0f - profileTab.current) > 0.01f, shades = ! moving && (profileLight().there >= 0.005f || edges.low > 0.0f || edges.high > 0.0f);
+    if (glows || shades) raster.inFront (frontKey (moving), inFront); else inFront();
+    raster.end();
 }
 
-void EqDisplay::renderGrid()
+/** All that the curves, and what lies between them, are drawn from. */
+std::vector<float> EqDisplay::frontKey (bool sumOnly) const
+{
+    std::vector<float> key { sumOnly ? 1.0f : 0.0f, tall(), curvesCount, front.current, profileTab.current, eqOn.current, areaIn.current, listenIn.current, (float) selected, (float) mainSum };
+    for (bool x : sumShown) key.push_back (x ? 1.0f : 0.0f);
+    if (sumOnly) return key;
+    const auto edges = edgesOf (settings, effect);
+    key.insert (key.end(), { profileIn.current, matchIn.current, (float) effect, effectIn.current, effectOn.current, edges.low, edges.high });
+    return key;
+}
+
+/** The curves over the spectrum, column by column. */
+void EqDisplay::placeCurves()
+{
+    const std::array<float, 3> wanted { (float) raster.size(), raster.pixel(), raster.xAt (0) };
+    if (wanted != placedFor) { placedFor = wanted; curvesMoved = layerMoved = effectMoved = true; }
+    const auto n = (size_t) raster.size();
+    if (std::exchange (effectMoved, false)) toColumns (effectDb, effectY);
+    if (curvesMoved || layerMoved) curvesCount = curvesCount < 1.0e6f ? curvesCount + 1.0f : 0.0f;
+    if (std::exchange (layerMoved, false))
+    {
+        toColumns (match, matchY);
+        scratchDb.resize (applied.size());
+        for (size_t k = 0; k < scratchDb.size(); ++k) scratchDb[k] = applied[k] * profileIn.current;
+        toColumns (scratchDb, profileY);
+    }
+    if (std::exchange (curvesMoved, false))
+    {
+        for (int s = 0; s < 5; ++s) if (sumShown[(size_t) s] || s == mainSum) toColumns (sums[(size_t) s], sumY[(size_t) s]);
+        rangePlaced = false;
+    }
+    if (rangePlaced || selected < 0 || areaIn.current <= 0.0f) return;
+    rangePlaced = true;
+    // how far the dynamics of the selected band can take it
+    toColumns (still, stillY);
+    toColumns (far, farY);
+    for (auto* v : { &rangeTop, &rangeLow, &rangePart, &rangeDots }) v->resize (n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        rangeTop[i] = juce::jmin (stillY[i], farY[i]);
+        rangeLow[i] = juce::jmax (stillY[i], farY[i]);
+        rangePart[i] = clamp01 ((rangeLow[i] - rangeTop[i] - 0.4f) / 3.0f);          // only where the band reaches
+        const float x = raster.xAt ((int) i), phase = std::fmod (x, 4.95f);
+        rangeDots[i] = rangePart[i] * clamp01 ((1.05f - std::abs (phase - 2.475f)) / raster.pixel() + 0.5f);
+    }
+}
+
+/** How strongly the profile shows. */
+EqDisplay::ProfileLight EqDisplay::profileLight() const
+{
+    ProfileLight p;
+    p.tab = profileTab.current * front.current;
+    p.there = profileIn.current * (0.4f + 0.6f * eqOn.current) * (1.0f - 0.75f * listenIn.current) * (0.35f + 0.65f * front.current);
+    p.raw = matchIn.current * p.tab * (1.0f - listenIn.current) * (0.4f + 0.6f * eqOn.current);
+    return p;
+}
+
+/** How far up the moving part of the picture reaches: everything that is drawn over the ground. */
+float EqDisplay::highestPoint (float levels, bool withHistory) const
+{
+    juce::Range<float> used { tall() - 1.0f, tall() };
+    auto take = [&] (const Columns& y, const Columns& where, float room) { ColumnRaster::include (used, y, where, room); };
+    if (levels < 1.0f) { take (afterY, everywhere, 3.0f); take (beforeY, everywhere, 3.0f); }
+    if (withHistory)
+    {
+        take (levelIn, levelAcross, 3.0f);
+        take (levelOut, levelAcross, 3.0f);
+        if (std::any_of (gainAcross.begin(), gainAcross.end(), [] (float x) { return x > 0.0f; })) return 0.0f;     // what is taken away hangs from the top
+    }
+    if (listenIn.current > 0.0f) return 0.0f;
+    if (levels > 0.0f) used = used.getUnionWith (levelY (Compress::thresholdDb (settings.comp)) - 3.0f);
+    const float glow = front.current * (1.0f - profileTab.current) > 0.01f ? ColumnRaster::glowRoom (5.0f, 8.5f) : 3.0f;
+    for (int s = 0; s < 5; ++s) if (sumShown[(size_t) s] || s == mainSum) take (sumY[(size_t) s], everywhere, s == mainSum ? glow : 3.0f);
+    if (areaIn.current > 0.0f && selected >= 0) take (rangeTop, rangePart, 3.0f);
+    const auto light = profileLight();
+    if (light.raw > 0.01f) take (matchY, everywhere, 3.0f);
+    if (light.there >= 0.005f)
+    {
+        take (profileY, everywhere, light.tab > 0.01f ? ColumnRaster::glowRoom (4.0f, 5.0f) : 3.0f);
+        used = used.getUnionWith (yForDb (0.0f) - 3.0f);
+    }
+    if (effect != ModuleId::eq && effectIn.current > 0.0f)
+    {
+        const auto edges = edgesOf (settings, effect);
+        if (edges.low > 0.0f || edges.high > 0.0f) return 22.0f;
+        if (hasGainCurve (effect))
+        {
+            take (effectY, everywhere, ColumnRaster::glowRoom (4.0f, 5.0f));
+            used = used.getUnionWith (yForDb (0.0f) - 3.0f);
+        }
+        if (effect == ModuleId::deNoise) used = used.getUnionWith (noiseY() - 3.0f);
+    }
+    return used.getStart();
+}
+
+void EqDisplay::renderGrid (float levels)
 {
     const auto white = juce::Colours::white;
-    const float levels = effect == ModuleId::compress ? smoothstep (effectIn.current) : 0.0f;
     if (levels < 1.0f)
     {
         for (int db : { 12, 6, -6, -12 })
@@ -170,6 +305,18 @@ void EqDisplay::renderGrid()
         }
 }
 
+/** The heights of a spectrum, column by column. */
+void EqDisplay::readSpectrum (const st::SpectrumAnalyzer& analyzer, Columns& y) const
+{
+    const float floor = (float) freeHeight + 1.0f;
+    const juce::Rectangle<float> r (0.0f, 44.0f, (float) getWidth(), floor - 44.0f);
+    y.assign ((size_t) raster.size(), floor + 4.0f);
+    const auto path = analyzer.createPath (r, -84.0f, -14.0f, 20.0f, 20000.0f, false);
+    for (juce::PathFlatteningIterator i (path, {}, 0.2f); i.next();)
+        for (int k = juce::jmax (0, (int) (i.x1 / raster.pixel()) - 1); k < raster.size() && raster.xAt (k) <= i.x2; ++k)
+            if (const float x = raster.xAt (k); x >= i.x1) y[(size_t) k] = juce::jmin (floor + 4.0f, juce::jmap (x, i.x1, i.x2, i.y1, i.y2));
+}
+
 /** The guitar behind the EQ as a soft body under one clear line with threads that lean towards the floor, and the guitar
     before the EQ as a thin line. */
 void EqDisplay::renderSpectrum (float strength, float beforeStrength)
@@ -177,66 +324,46 @@ void EqDisplay::renderSpectrum (float strength, float beforeStrength)
     const auto grey = st::Theme::get().spectrum;
     const auto n = (size_t) raster.size();
     const float floor = (float) freeHeight + 1.0f;
-    const juce::Rectangle<float> r (0.0f, 44.0f, (float) getWidth(), floor - 44.0f);
-    auto read = [&] (const st::SpectrumAnalyzer& analyzer, Columns& y)
-    {
-        y.assign (n, floor + 4.0f);
-        const auto path = analyzer.createPath (r, -84.0f, -14.0f, 20.0f, 20000.0f, false);
-        for (juce::PathFlatteningIterator i (path, {}, 0.2f); i.next();)
-            for (int k = juce::jmax (0, (int) (i.x1 / raster.pixel()) - 1); k < raster.size() && raster.xAt (k) <= i.x2; ++k)
-                if (const float x = raster.xAt (k); x >= i.x1) y[(size_t) k] = juce::jmin (floor + 4.0f, juce::jmap (x, i.x1, i.x2, i.y1, i.y2));
-    };
-    read (after, a);
-    raster.body (a, bottomLine, grey, 0.36f * strength, 0.0f, 0.0f, floor + 2.0f, across);
+    raster.body (afterY, bottomLine, grey, 0.36f * strength, 0.0f, 0.0f, floor + 2.0f, across);
     // the lines sink into the floor instead of running along it
     auto sink = [&] (const Columns& y) { c.resize (n); for (size_t i = 0; i < n; ++i) c[i] = across[i] * clamp01 ((floor - 1.0f - y[i]) / 10.0f); };
-    sink (a);
+    sink (afterY);
     for (int k = 1; k <= 7; ++k)
     {
         const float lean = 0.114f * (float) k;
         b.resize (n);
-        for (size_t i = 0; i < n; ++i) b[i] = a[i] + (floor + 3.0f - a[i]) * lean;
+        for (size_t i = 0; i < n; ++i) b[i] = afterY[i] + (floor + 3.0f - afterY[i]) * lean;
         raster.line (b, 0.75f, grey, (0.165f - 0.018f * (float) k) * strength, c);
     }
-    read (before, b);
-    sink (b);
-    raster.line (b, 0.8f, grey, 0.3f * beforeStrength, c);
-    sink (a);
-    raster.line (a, 1.35f, grey, 0.86f * strength, c);
+    sink (beforeY);
+    raster.line (beforeY, 0.8f, grey, 0.3f * beforeStrength, c);
+    sink (afterY);
+    raster.line (afterY, 1.35f, grey, 0.86f * strength, c);
 }
 
 /** The analyzed layer. It lies underneath: quiet while the manual bands are edited, strong on its own tab. */
 void EqDisplay::renderProfile()
 {
-    const float tab = profileTab.current * front.current, in = profileIn.current * (0.4f + 0.6f * eqOn.current) * (1.0f - 0.75f * listenIn.current);
-    const float there = in * (0.35f + 0.65f * front.current);
+    const auto [tab, there, raw] = profileLight();
     const auto purple = style::liveColour();
     const auto n = (size_t) raster.size();
-    const float raw = matchIn.current * tab * (1.0f - listenIn.current) * (0.4f + 0.6f * eqOn.current);
-    if (raw > 0.01f)
-    {
-        toColumns (match, a);
-        raster.line (a, 0.95f, purple, 0.42f * raw, everywhere);
-    }
+    if (raw > 0.01f) raster.line (matchY, 0.95f, purple, 0.42f * raw, everywhere);
     if (there < 0.005f) return;
-    Samples& shown = scratchDb;
-    shown.resize (applied.size());
-    for (size_t k = 0; k < shown.size(); ++k) shown[k] = applied[k] * profileIn.current;
-    toColumns (shown, a);
+    const auto& y = profileY;
     const float zero = yForDb (0.0f);
     b.resize (n);
     c.resize (n);
-    for (size_t i = 0; i < n; ++i) { b[i] = juce::jmin (a[i], zero); c[i] = juce::jmax (a[i], zero); }
+    for (size_t i = 0; i < n; ++i) { b[i] = juce::jmin (y[i], zero); c[i] = juce::jmax (y[i], zero); }
     const float fill = 0.105f + 0.1f * tab;
     raster.body (b, c, purple, fill * there, 0.0f, fill * there, 1.0f, everywhere);
     if (tab > 0.01f)
         for (float part : { 0.25f, 0.5f, 0.75f })
         {
-            for (size_t i = 0; i < n; ++i) b[i] = zero + (a[i] - zero) * part;
+            for (size_t i = 0; i < n; ++i) b[i] = zero + (y[i] - zero) * part;
             raster.line (b, 0.7f, purple, 0.36f * tab * there, everywhere);
         }
-    if (tab > 0.01f) raster.glow (a, 4.0f, 5.0f, purple, 0.16f * tab * there, everywhere);
-    raster.line (a, 1.1f + 0.8f * tab, lighter (purple, 0.18f * tab), (0.78f + 0.22f * tab) * there, everywhere);
+    if (tab > 0.01f) raster.glow (y, 4.0f, 5.0f, purple, 0.16f * tab * there, everywhere);
+    raster.line (y, 1.1f + 0.8f * tab, lighter (purple, 0.18f * tab), (0.78f + 0.22f * tab) * there, everywhere);
 }
 
 /** While it listens: the average of what has been heard, laid over the spectrum. */
@@ -292,72 +419,50 @@ void EqDisplay::renderListening()
 void EqDisplay::renderSum()
 {
     const auto ink = lighter (style::controlColour(), 0.2f);
-    const auto n = (size_t) raster.size();
     const float tab = profileTab.current, in = front.current, life = 0.4f + 0.6f * eqOn.current;
     const float lit = in * (1.0f - tab);
 
     for (int s = 0; s < 5; ++s)
-        if (sumShown[(size_t) s] && s != mainSum)
-        {
-            toColumns (sums[(size_t) s], a);
-            raster.line (a, 1.0f, ink, (0.3f + 0.12f * lit) * life, everywhere);
-        }
+        if (sumShown[(size_t) s] && s != mainSum) raster.line (sumY[(size_t) s], 1.0f, ink, (0.3f + 0.12f * lit) * life, everywhere);
 
-    toColumns (main, a);
+    const auto& y = sumY[(size_t) mainSum];
     const float area = smoothstep (areaIn.current) * lit * life;
     if (area > 0.01f && selected >= 0)
     {
-        toColumns (still, b);
-        toColumns (far, c);
-        Columns& top = levelIn; Columns& low = levelOut; Columns& part = levelAcross;       // not in use: this is the EQ's own picture
-        top.resize (n);
-        low.resize (n);
-        part.resize (n);
-        for (size_t i = 0; i < n; ++i)
-        {
-            top[i] = juce::jmin (b[i], c[i]);
-            low[i] = juce::jmax (b[i], c[i]);
-            part[i] = clamp01 ((low[i] - top[i] - 0.4f) / 3.0f);             // only where the band reaches
-        }
-        raster.body (top, low, ink, 0.135f * area, 0.0f, 0.135f * area, 1.0f, part);
-        raster.line (b, 0.9f, ink, 0.6f * area, part);
-        for (size_t i = 0; i < n; ++i)
-        {
-            const float x = raster.xAt ((int) i), phase = std::fmod (x, 4.95f);
-            part[i] *= clamp01 ((1.05f - std::abs (phase - 2.475f)) / raster.pixel() + 0.5f);
-        }
-        raster.line (c, 1.4f, ink, 0.95f * area, part);
+        raster.body (rangeTop, rangeLow, ink, 0.135f * area, 0.0f, 0.135f * area, 1.0f, rangePart);
+        raster.line (stillY, 0.9f, ink, 0.6f * area, rangePart);
+        raster.line (farY, 1.4f, ink, 0.95f * area, rangeDots);
     }
-    if (lit > 0.01f) raster.glow (a, 5.0f, 8.5f, ink, 0.2f * lit * life, everywhere);
-    raster.line (a, 1.15f + 0.65f * lit, ink, (0.6f * (0.72f + 0.28f * in) + (1.0f - 0.6f) * lit) * life, everywhere);
+    if (lit > 0.01f) raster.glow (y, 5.0f, 8.5f, ink, 0.2f * lit * life, everywhere);
+    raster.line (y, 1.15f + 0.65f * lit, ink, (0.6f * (0.72f + 0.28f * in) + (1.0f - 0.6f) * lit) * life, everywhere);
 }
 
 //==============================================================================
 /** Gain over frequency, as a layer between 0 dB and its curve. */
-void EqDisplay::renderGain (const Samples& db, float strength)
+void EqDisplay::renderGain (float strength)
 {
     const auto purple = style::liveColour();
     const auto n = (size_t) raster.size();
     const float zero = yForDb (0.0f);
-    toColumns (db, a);
+    const auto& y = effectY;
     b.resize (n);
     c.resize (n);
     Columns& part = gainAcross;
     part.resize (n);
     for (size_t i = 0; i < n; ++i)
     {
-        b[i] = juce::jmin (a[i], zero);
-        c[i] = juce::jmax (a[i], zero);
+        b[i] = juce::jmin (y[i], zero);
+        c[i] = juce::jmax (y[i], zero);
         part[i] = 0.35f + 0.65f * clamp01 ((c[i] - b[i]) / 4.0f);           // where nothing happens the line rests
     }
     raster.body (b, c, purple, 0.2f * strength, 0.0f, 0.2f * strength, 1.0f, everywhere);
     for (float share : { 0.25f, 0.5f, 0.75f })
     {
-        for (size_t i = 0; i < n; ++i) b[i] = zero + (a[i] - zero) * share;
+        for (size_t i = 0; i < n; ++i) b[i] = zero + (y[i] - zero) * share;
         raster.line (b, 0.7f, purple, 0.34f * strength, part);
     }
-    raster.glow (a, 4.0f, 5.0f, purple, 0.18f * strength, part);
-    raster.line (a, 1.7f, lighter (purple, 0.18f), strength, part);
+    raster.glow (y, 4.0f, 5.0f, purple, 0.18f * strength, part);
+    raster.line (y, 1.7f, lighter (purple, 0.18f), strength, part);
 }
 
 /** Where an effect doesn't reach: a soft shade up to a fine upright line. */
@@ -383,7 +488,7 @@ void EqDisplay::renderEffect()
     if (effect == ModuleId::eq || in < 0.01f) return;
     const auto edges = edgesOf (settings, effect);
     if (edges.low > 0.0f || edges.high > 0.0f) renderEdge (edges.low, edges.high, in);
-    if (hasGainCurve (effect)) renderGain (effectDb, strength);
+    if (hasGainCurve (effect)) renderGain (strength);
     if (effect == ModuleId::deNoise)
     {
         // the level of the learned noise, on the scale of the spectrum
@@ -408,19 +513,26 @@ void EqDisplay::paintEffectMarks (juce::Graphics& g)
     if (effect == ModuleId::eq || in < 0.01f) return;
     const auto& t = st::Theme::get();
     const auto edges = edgesOf (settings, effect);
-    g.setFont (st::fonts::medium (10.6f));
+    const auto font = st::fonts::medium (10.6f);
     auto name = [&] (float f, const char* text, bool before_)
     {
         if (f <= 0.0f) return;
         const auto words = juce::String (text) + "  " + st::params::formatHz (f);
-        const float x = xForHz (f), w = st::fonts::stringWidth (st::fonts::medium (10.6f), words) + 2.0f;
-        // on the side that is left alone; on the other one when there is no room
-        const bool left = before_ ? x > w + 16.0f : x + w + 60.0f > (float) getWidth();
-        g.setColour (t.textDim.withMultipliedAlpha (in));
-        g.drawText (words, juce::Rectangle<float> (left ? x - w - 7.0f : x + 8.0f, 35.0f, w, 14.0f), left ? juce::Justification::centredRight : juce::Justification::centredLeft, false);
+        const float x = xForHz (f);
+        const juce::Rectangle<int> room (juce::roundToInt (x) - 150, 33, 300, 18);
+        edgeNames[before_ ? 0 : 1].paint (g, *this, room, { { x, in }, words }, [&] (juce::Graphics& into)
+        {
+            const float w = st::fonts::stringWidth (font, words) + 2.0f;
+            // on the side that is left alone; on the other one when there is no room
+            const bool left = before_ ? x > w + 16.0f : x + w + 60.0f > (float) getWidth();
+            into.setFont (font);
+            into.setColour (t.textDim.withMultipliedAlpha (in));
+            into.drawText (words, juce::Rectangle<float> (left ? x - w - 7.0f : x + 8.0f, 35.0f, w, 14.0f), left ? juce::Justification::centredRight : juce::Justification::centredLeft, false);
+        });
     };
     name (edges.low, edges.lowName, true);
     name (edges.high, edges.highName, false);
+    g.setFont (font);
 
     if (effect == ModuleId::deNoise && noiseFloor > -119.0f)
     {
@@ -451,7 +563,7 @@ bool EqDisplay::sampleHistory()
 {
     const int columns = raster.size();
     const float w = (float) getWidth(), bottom = tall() + 4.0f, span = 150.0f, most = 18.0f;
-    const double position = scroll.getPosition(), framesPerPixel = 6.0 * history.getFrameRate() / (double) juce::jmax (1.0f, w);
+    const double position = scroll.getPosition(), framesPerPixel = levelSeconds * history.getFrameRate() / (double) juce::jmax (1.0f, w);
     const float right = w + 2.0f;
     for (auto* v : { &levelIn, &levelOut, &levelGain, &levelAcross, &gainAcross }) v->resize ((size_t) columns);
 
@@ -507,12 +619,12 @@ bool EqDisplay::sampleHistory()
 
 /** The compressor over time: what goes in as a thin line, what comes out as a warm body, its threshold, and what is taken away
     hanging from the top. */
-void EqDisplay::renderLevels (float strength)
+void EqDisplay::renderLevels (float strength, bool withHistory)
 {
     const auto warm = style::controlColour(), purple = style::liveColour(), grey = st::Theme::get().spectrum;
     const auto n = (size_t) raster.size();
     const float floor = (float) freeHeight;
-    if (sampleHistory())
+    if (withHistory)
     {
         raster.line (levelIn, 0.8f, grey, 0.3f * strength, levelAcross);
         raster.body (levelOut, bottomLine, warm, 0.2f * strength, 30.0f, 0.015f * strength, floor, levelAcross);

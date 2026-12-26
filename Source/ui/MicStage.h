@@ -2,6 +2,7 @@
 #include "MicArt.h"
 #include "MicGuitar.h"
 #include "ViewState.h"
+#include "Still.h"
 
 namespace stag
 {
@@ -71,6 +72,7 @@ private:
         Ballistics level;
         float ring = 0.0f;                                  // 0..1, eased level
         juce::Rectangle<int> painted;
+        mutable StillPicture shadow, body;                  // what stands still behind and before the rings
 
         juce::Rectangle<float> labelAt (juce::Point<float> handle, juce::Point<float> offset) const { return juce::Rectangle<float> (labelSize.x, labelSize.y).withCentre (handle + offset); }
         juce::Rectangle<int> bounds() const;
@@ -103,6 +105,7 @@ private:
     juce::Point<float> keepInside (juce::Point<float>) const;
     GuitarPicture::Light lightOf (const Mic&) const;
     void paintMicHandle (juce::Graphics&, const Mic&, int index) const;
+    void paintMicBody (juce::Graphics&, const Mic&, int index) const;
     void paintRings (juce::Graphics&, const Mic&, juce::Colour, float alpha) const;
     void paintLabel (juce::Graphics&, const Mic&, int index, float alpha) const;
     int micAt (juce::Point<float>) const;

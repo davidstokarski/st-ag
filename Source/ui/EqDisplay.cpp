@@ -28,6 +28,8 @@ namespace
         }
     };
 
+    /** The room a handle needs, with the letter above it. */
+    juce::Rectangle<int> boxAround (juce::Point<float> p) { return juce::Rectangle<int> (48, 48).withCentre (p.roundToInt()); }
     juce::Colour warm (float white = 0.2f) { return style::controlColour().interpolatedWith (juce::Colours::white, white); }
     /** A clean minus instead of the hyphen. */
     juce::String typeset (const juce::String& s) { return s.replaceCharacter ('-', (juce::juce_wchar) 0x2212); }
@@ -61,8 +63,7 @@ void EqDisplay::resized()
     profileKnown = false;
     for (auto* s : { &applied, &appliedTarget, &match, &heard, &main, &still, &far, &flat, &effectDb }) s->assign (hz.size(), 0.0f);
     for (auto& s : sums) s.assign (hz.size(), 0.0f);
-    curvesChanged = true;
-    scaleImage = {};
+    curvesChanged = curvesMoved = layerMoved = effectMoved = true;
     if (getWidth() > 0) updateCurves (0.0);
     refresh();
 }
@@ -77,6 +78,26 @@ void EqDisplay::refresh()
 {
     raster.invalidate();
     repaint (0, 0, getWidth(), juce::roundToInt (tall()) + 1);       // the rest lies behind the cards and never changes
+}
+
+/** Only the spectrum (or the levels) and the curves over it: the picture is written ahead of being drawn, so that no more than
+    the part that moves has to be drawn again. Not for ever, though: a window that is hidden is never drawn. */
+void EqDisplay::repaintMoving (bool handlesToo)
+{
+    unseen = raster.wasShown() ? 0 : unseen + 1;
+    if (! raster.isReady() || unseen > 3) { refresh(); return; }
+    auto area = raster.movingArea();
+    if (handlesToo) area = area.getUnion (handlesAt).getUnion (handleArea());
+    render();
+    repaint (area.getUnion (raster.movingArea()));
+}
+
+void EqDisplay::forgetPictures()
+{
+    raster.release();
+    curvesMoved = layerMoved = effectMoved = true;
+    for (auto* p : { &frequencies, &gains, &edgeNames[0], &edgeNames[1] }) p->release();
+    for (auto& p : handlePictures) p.release();
 }
 
 float EqDisplay::sampleAt (const Samples& s, float x) const noexcept
@@ -213,6 +234,7 @@ bool EqDisplay::updateCurves (double dt)
     }
 
     // the profile: what is applied glides to its new shape
+    const bool bandsChanged = std::exchange (changed, false);
     const bool known = engine.profile.hasMeasured();
     const auto learned = engine.profile.measured();
     if (! profileKnown || known != measuredKnown || learned != measured || ! (eq.profile == profile))
@@ -243,8 +265,9 @@ bool EqDisplay::updateCurves (double dt)
     if (dt <= 0.0) { profileIn.snap (profileIn.target); matchIn.snap (matchIn.target); }
     else { changed = profileIn.tick (dt, 12.0f) || changed; changed = matchIn.tick (dt, 12.0f) || changed; }
 
-    if (changed) addUp();
-    return changed;
+    layerMoved = layerMoved || changed;
+    if (changed || bandsChanged) { addUp(); curvesMoved = true; }
+    return changed || bandsChanged;
 }
 
 /** The lines: profile plus every band, per placement. */
@@ -290,8 +313,10 @@ void EqDisplay::tick (double dt)
     if (getWidth() <= 0) return;
     bool moves = after.update (dt);
     moves = before.update (dt) || moves;
-    moves = updateCurves (dt) || moves;
-    moves = updateEffect (dt) || moves;
+    if (effect == ModuleId::compress && effectIn.current >= 1.0f) moves = false;      // the levels are there instead of the spectrum
+    const bool curves = updateCurves (dt);
+    const auto changes = updateEffect (dt);
+    bool all = changes.all;
 
     const bool dynamic = selected >= 0 && bands[(size_t) selected].params.isDynamic() && bands[(size_t) selected].presence.target > 0.5f;
     front.setTarget (view.openCard() == ModuleId::eq ? 1.0f : 0.0f);
@@ -299,12 +324,14 @@ void EqDisplay::tick (double dt)
     listenIn.setTarget (proc.getEngine().eq.profile.isAnalysing() ? 1.0f : 0.0f);
     eqOn.setTarget (settings.eq.on ? 1.0f : 0.0f);
     areaIn.setTarget (dynamic ? 1.0f : 0.0f);
-    for (auto* x : { &front, &profileTab, &listenIn, &eqOn, &areaIn }) moves = x->tick (dt, 12.0f) || moves;
+    for (auto* x : { &front, &profileTab, &listenIn, &eqOn, &areaIn }) all = x->tick (dt, 12.0f) || all;
 
     if (wheelBand >= 0 && (wheelLeft -= dt) <= 0.0) endWheel();
     if (hintLeft > 0.0 && (hintLeft -= dt) <= 0.0) hintIn.setTarget (0.0f);
-    moves = hintIn.tick (dt, 10.0f) || moves;
-    if (moves) refresh();
+    all = hintIn.tick (dt, 10.0f) || all;
+    const bool followed = curves && (hover >= 0 || dragged >= 0 || wheelBand >= 0);         // the readout beside a handle
+    if (all || followed) refresh();
+    else if (moves || curves || changes.moves) repaintMoving (curves);
 }
 
 //==============================================================================
@@ -654,34 +681,33 @@ void EqDisplay::paint (juce::Graphics& g)
 /** The numbers: frequencies along the top, gains on the right (levels while the compressor's picture is there). */
 void EqDisplay::paintScales (juce::Graphics& g)
 {
-    const float scale = juce::jmax (1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
     const float levels = effect == ModuleId::compress ? smoothstep (effectIn.current) : 0.0f;
-    if (scaleImage.isNull() || std::abs (scale - scaleImageScale) > 0.001f || ! juce::exactlyEqual (levels, scaleImageLevels))
+    const auto ink = st::Theme::get().textFaint;
+    const auto font = st::fonts::medium (10.9f);
+    auto write = [ink] (juce::Graphics& into, const juce::String& text, juce::Rectangle<float> r, juce::Justification just, float alpha)
     {
-        scaleImageScale = scale;
-        scaleImageLevels = levels;
-        scaleImage = juce::Image (juce::Image::ARGB, juce::roundToInt ((float) getWidth() * scale), juce::roundToInt (tall() * scale), true);
-        juce::Graphics into (scaleImage);
-        into.addTransform (juce::AffineTransform::scale (scale));
-        const auto ink = st::Theme::get().textFaint;
-        into.setFont (st::fonts::medium (10.9f));
-        auto write = [&] (const juce::String& text, juce::Rectangle<float> r, juce::Justification just, float alpha)
+        into.setColour (ink.withMultipliedAlpha (alpha));
+        into.drawText (text, r, just, false);
+    };
+    const StillPicture::Key key { { levels, (float) freeHeight }, {} };
+    if (levels < 1.0f)
+        frequencies.paint (g, *this, { 0, 5, getWidth(), 16 }, key, [&] (juce::Graphics& into)
         {
-            into.setColour (ink.withMultipliedAlpha (alpha));
-            into.drawText (text, r, just, false);
-        };
-        for (int f : { 50, 100, 200, 500, 1000, 2000, 5000, 10000 })
-            write (f < 1000 ? juce::String (f) : juce::String (f / 1000) + "k", juce::Rectangle<float> (40.0f, 14.0f).withCentre ({ xForHz ((float) f), 12.9f }), juce::Justification::centred, 1.0f - levels);
+            into.setFont (font);
+            for (int f : { 50, 100, 200, 500, 1000, 2000, 5000, 10000 })
+                write (into, f < 1000 ? juce::String (f) : juce::String (f / 1000) + "k", juce::Rectangle<float> (40.0f, 14.0f).withCentre ({ xForHz ((float) f), 12.9f }), juce::Justification::centred, 1.0f - levels);
+        });
+    gains.paint (g, *this, { getWidth() - 56, 22, 56, freeHeight - 22 }, key, [&] (juce::Graphics& into)
+    {
+        into.setFont (font);
         const float right = (float) getWidth() - 14.0f;
         if (levels < 1.0f)
             for (int db : { 12, 6, -6 })
-                write (typeset ((db > 0 ? "+" : "") + juce::String (db)), juce::Rectangle<float> (40.0f, 14.0f).withCentre ({ right - 20.0f, yForDb ((float) db) }), juce::Justification::centredRight, 1.0f - levels);
+                write (into, typeset ((db > 0 ? "+" : "") + juce::String (db)), juce::Rectangle<float> (40.0f, 14.0f).withCentre ({ right - 20.0f, yForDb ((float) db) }), juce::Justification::centredRight, 1.0f - levels);
         if (levels > 0.0f)
             for (int db : { 0, -12, -24, -36, -48 })
-                write (typeset (juce::String (db)), juce::Rectangle<float> (40.0f, 14.0f).withCentre ({ right - 20.0f, levelY ((float) db) }), juce::Justification::centredRight, levels);
-    }
-    g.setOpacity (1.0f);
-    g.drawImageTransformed (scaleImage, juce::AffineTransform::scale (1.0f / scale));
+                write (into, typeset (juce::String (db)), juce::Rectangle<float> (40.0f, 14.0f).withCentre ({ right - 20.0f, levelY ((float) db) }), juce::Justification::centredRight, levels);
+    });
 }
 
 void EqDisplay::paintRange (juce::Graphics& g)
@@ -713,30 +739,44 @@ void EqDisplay::paintHandles (juce::Graphics& g)
         const float alpha = strength * (p.on && settings.eq.manualOn ? 1.0f : 0.5f);
         const float pick = chosen ? lit : 0.0f;
         const float size = r + (hot ? 0.8f : 0.0f) + 1.7f * pick;
-        auto circle = [at] (float radius) { return juce::Rectangle<float> (2.0f * radius, 2.0f * radius).withCentre (at); };
-        if (pick > 0.01f)
+        const StillPicture::Key key { { at.x, at.y, alpha, pick, size, lit, hot ? 1.0f : 0.0f, chosen ? 1.0f : 0.0f, p.on ? 1.0f : 0.0f, (float) p.place }, {} };
+        handlePictures[(size_t) i].paint (g, *this, boxAround (at), key, [&] (juce::Graphics& into)
         {
-            g.setColour (line.withAlpha (0.27f * pick * alpha));
-            g.fillEllipse (circle (11.6f));
-        }
-        else if (hot)
-        {
-            g.setColour (line.withAlpha (0.13f * alpha));
-            g.fillEllipse (circle (9.6f));
-        }
-        g.setColour (dark.interpolatedWith (line.interpolatedWith (juce::Colours::white, 0.12f), pick * (p.on ? 1.0f : 0.3f)));
-        g.fillEllipse (circle (size));
-        g.setColour (line.interpolatedWith (juce::Colours::white, hot || chosen ? 0.6f * juce::jmax (pick, hot ? 1.0f : 0.0f) : 0.0f).withAlpha (alpha));
-        g.drawEllipse (circle (size), 1.0f + 0.35f * lit);
-        if (p.place != Placement::stereo)
-        {
-            g.setFont (st::fonts::semibold (9.6f));
-            g.setColour (line.withAlpha (0.85f * alpha));
-            g.drawText (placementNames[(int) p.place].substring (0, 1), circle (6.0f).translated (0.0f, at.y > 40.0f ? -15.5f : 15.5f), juce::Justification::centred, false);
-        }
+            auto circle = [at] (float radius) { return juce::Rectangle<float> (2.0f * radius, 2.0f * radius).withCentre (at); };
+            if (pick > 0.01f)
+            {
+                into.setColour (line.withAlpha (0.27f * pick * alpha));
+                into.fillEllipse (circle (11.6f));
+            }
+            else if (hot)
+            {
+                into.setColour (line.withAlpha (0.13f * alpha));
+                into.fillEllipse (circle (9.6f));
+            }
+            into.setColour (dark.interpolatedWith (line.interpolatedWith (juce::Colours::white, 0.12f), pick * (p.on ? 1.0f : 0.3f)));
+            into.fillEllipse (circle (size));
+            into.setColour (line.interpolatedWith (juce::Colours::white, hot || chosen ? 0.6f * juce::jmax (pick, hot ? 1.0f : 0.0f) : 0.0f).withAlpha (alpha));
+            into.drawEllipse (circle (size), 1.0f + 0.35f * lit);
+            if (p.place != Placement::stereo)
+            {
+                into.setFont (st::fonts::semibold (9.6f));
+                into.setColour (line.withAlpha (0.85f * alpha));
+                into.drawText (placementNames[(int) p.place].substring (0, 1), circle (6.0f).translated (0.0f, at.y > 40.0f ? -15.5f : 15.5f), juce::Justification::centred, false);
+            }
+        });
     };
     for (int i = 0; i < limits::numBands; ++i) if (settings.eq.bands[(size_t) i].used && i != selected) draw (i);
     if (selected >= 0) draw (selected);
+    handlesAt = handleArea();
+}
+
+/** All handles with their letters, and the marker of the dynamic range. */
+juce::Rectangle<int> EqDisplay::handleArea() const
+{
+    juce::Rectangle<int> r;
+    for (int i = 0; i < limits::numBands; ++i) if (settings.eq.bands[(size_t) i].used) r = r.getUnion (boxAround (handle (i)));
+    if (const auto at = rangeMarker(); at.x >= 0.0f) r = r.getUnion (boxAround (at));
+    return r;
 }
 
 void EqDisplay::paintReadout (juce::Graphics& g)

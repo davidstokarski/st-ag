@@ -11,6 +11,7 @@
 //   --list                              prints suite names
 //   --only <text>[,<text>...]           suites whose name contains a text
 //   --snapshot <dir> [--shot <text>]    renders the editor states to PNG (2x)
+//   --picture-cost                      what the parts of the moving pictures cost
 namespace test
 {
 void check (bool ok, const juce::String& what);       // prints failures, counts both

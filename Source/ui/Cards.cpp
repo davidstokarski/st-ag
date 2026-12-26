@@ -37,7 +37,7 @@ ModuleCard::ModuleCard (StAgProcessor& p, const CardFeed& feed, ModuleId m, std:
     if (eq == nullptr) detail = std::make_unique<EffectDetail> (p, feed, m);
     // what stands still is drawn once
     face.setInterceptsMouseClicks (false, false);
-    for (auto* c : std::initializer_list<juce::Component*> { &face, &picture, &power }) c->setBufferedToImage (true);
+    for (auto* c : std::initializer_list<juce::Component*> { &face, &power }) c->setBufferedToImage (true);
     for (auto* c : std::initializer_list<juce::Component*> { &closed, &clip }) c->setInterceptsMouseClicks (false, true);
     closed.addAndMakeVisible (picture);
     closed.addAndMakeVisible (amount);
@@ -218,6 +218,7 @@ CardRow::CardRow (StAgProcessor& p, ViewState& v) : proc (p), view (v), feed (p)
         opened[(size_t) i].snap (m == selected ? 1.0f : 0.0f);
         addAndMakeVisible (*c);
     }
+    StillImage::keep (*this);                   // all but the pictures
 }
 
 CardRow::~CardRow() = default;
@@ -300,6 +301,7 @@ void CardRow::arrange (const ModuleOrder& o, bool animate)
 void CardRow::lift (ModuleId m, float x)
 {
     lifted = m;
+    setCachedComponentImage (nullptr);          // the card in the hand covers other pictures
     auto& card = *cards[(size_t) m];
     liftX = (float) card.getGlass().getX();
     liftGrab = x - liftX;
@@ -334,6 +336,7 @@ void CardRow::drop()
 {
     if (lifted == ModuleId::count) return;
     const auto m = std::exchange (lifted, ModuleId::count);
+    StillImage::keep (*this);
     cards[(size_t) m]->setLifted (false);
     glide[(size_t) m].current = liftX - places (order)[(size_t) m];
     glide[(size_t) m].setTarget (0.0f);

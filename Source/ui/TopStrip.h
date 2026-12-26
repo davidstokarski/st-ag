@@ -1,6 +1,7 @@
 #pragma once
 #include "Controls.h"
 #include "ViewState.h"
+#include "Still.h"
 
 namespace stag
 {
@@ -14,11 +15,16 @@ public:
     /** Levels in dB, or the reduction (negative dB) in `left`. */
     void update (float left, float right, double dt);
     float getHeldPeak() const noexcept { return juce::jmax (peakA.db, peakB.db); }
+    /** What moves. The wells and the numbers stand still: the strip paints them into its ground. */
     void paint (juce::Graphics&) override;
+    void paintGround (juce::Graphics&) const;
 
 private:
     const Kind kind;
-    struct Held { float db = -100.0f, age = 0.0f; bool update (float now, float dt); };
+    static constexpr float lowest = -54.0f;     // the lower end of the level meter
+    static constexpr float levelWidth = 5.0f, reductionWidth = 5.5f;
+    std::array<float, 4> seen { lowest, lowest, lowest, lowest };       // the levels and held peaks as they were drawn last
+    struct Held { float db = -100.0f, age = 0.0f; void update (float now, float dt); };
     Ballistics a, b;
     Held peakA, peakB;
     float reduction = 0.0f;
@@ -114,6 +120,9 @@ private:
     st::Animated cents, presence;
     float quiet = 0.0f;                         // seconds without a reading
     juce::Rectangle<float> drawn;               // where the moving line was drawn
+    StillPicture words, number, marks;          // all but that line
+    void paintWords (juce::Graphics&, juce::Colour reference) const;
+    void paintNumber (juce::Graphics&) const;
     float lineX (float ct) const;
 };
 
@@ -125,9 +134,19 @@ public:
     static constexpr int height = 94;
     TopStrip (StAgProcessor&, ViewState&);
     void tick (double dt);
-    void paint (juce::Graphics&) override;
     void resized() override;
 
+private:
+    /** Everything but the meters and the tuner, and the window's background behind all of it: kept as an image. */
+    struct Ground : juce::Component
+    {
+        explicit Ground (TopStrip& s) : strip (s) { setInterceptsMouseClicks (false, true); }
+        void paint (juce::Graphics& g) override { strip.paintGround (g); }
+        TopStrip& strip;
+    } ground;
+    void paintGround (juce::Graphics&) const;
+
+public:
     SourceSwitch source;
     MicsCard mics;
     TunerView tuner;
@@ -139,9 +158,6 @@ private:
     TogglePill limiterOn;
     GuitarPill shape, strings, style;
     bool started = false;                       // the meters have been read once
-    juce::Image back;                           // what never changes: the window's background here, the band, names and lines
-    float backScale = 0.0f;
-    void paintBack (juce::Graphics&) const;
 };
 
 /** Bypass in the footer: quiet text, lit with a small light in front while the plug-in is bypassed. */

@@ -43,6 +43,7 @@ private:
     std::unique_ptr<st::MultiView> multiView;
     st::Animated browserFade, dim, effects;          // effects: 1 = the effects are shown, 0 = the virtual mics
     std::unique_ptr<st::FrameClock> clock;
+    stag::OneRepaint* repaints = nullptr;            // belongs to the content
     juce::Image backdrop;
     float backdropScale = 0.0f;
 

@@ -1,5 +1,6 @@
 #pragma once
 #include "Controls.h"
+#include "Still.h"
 
 namespace stag
 {
@@ -20,9 +21,11 @@ public:
     float chorus = 0.0f, delay = 0.0f, reverb = 0.0f;       // the effects on their own
     float compressorIn = -100.0f, reduction = 0.0f;         // dB
     float phase = 0.0f;                                     // slowly on while there is sound, 0..1
+    float sway = 0.0f;                                      // where the chorus is in its swing, 0..1; rests without sound
 
 private:
     StAgProcessor& proc;
+    float behind = 0.0f;                                    // how far `sway` is from the chorus itself
     st::SpectrumAnalyzer spectrum;
     st::LiveLevels compressor;
 };
@@ -47,6 +50,22 @@ private:
     double clock = 1.0;
     int paints = 0;
     std::vector<float> shown, now;                          // what the picture on screen was drawn from
+    mutable StillPicture ground, front;                     // what stands still behind and before the parts that move
+    /** The frame, and what stands still with it. `key`: all that depends on. */
+    void paintGround (juce::Graphics&, std::vector<float> key, const std::function<void (juce::Graphics&)>& more = {}) const;
+    void paintFront (juce::Graphics&, std::vector<float> key, const std::function<void (juce::Graphics&)>&) const;
+    /** The EQ's curve without what its dynamics do. */
+    struct Curve
+    {
+        static constexpr int steps = 56;
+        using Line = std::array<float, steps + 1>;
+        EqParams params;
+        ProfileCurve measured {};
+        bool known = false, ready = false, lit = true;
+        double sampleRate = 0.0;
+        Line profile {}, sum {};
+    };
+    mutable Curve curve;
 
     /** Everything the picture depends on, rounded to what can be seen. */
     void describe (std::vector<float>&) const;

@@ -27,12 +27,10 @@ namespace
 }
 
 //==============================================================================
-bool UprightMeter::Held::update (float now, float dt)
+void UprightMeter::Held::update (float now, float dt)
 {
-    const float before = db;
     if (now >= db) { db = now; age = 0.0f; }
     else if ((age += dt) > 1.2f) db = juce::jmax (now, db - 24.0f * dt);
-    return std::abs (db - before) > 0.05f;
 }
 
 void UprightMeter::update (float left, float right, double dt)
@@ -42,9 +40,13 @@ void UprightMeter::update (float left, float right, double dt)
     {
         for (auto [m, held, db] : { std::tuple<Ballistics*, Held*, float> { &a, &peakA, left }, { &b, &peakB, right } })
         {
-            const bool level = m->update (db, dt), peak = held->update (m->db, (float) dt);
-            moved = moved || level || peak;
+            m->update (db, dt);
+            held->update (m->db, (float) dt);
         }
+        // only what can be seen: below its lower end the level goes on falling
+        const std::array<float, 4> now { juce::jmax (lowest, a.db), juce::jmax (lowest, b.db), juce::jmax (lowest, peakA.db), juce::jmax (lowest, peakB.db) };
+        moved = ! std::equal (now.begin(), now.end(), seen.begin(), [] (float x, float y) { return std::abs (x - y) <= 0.01f; });
+        if (moved) seen = now;
     }
     else
     {
@@ -55,6 +57,27 @@ void UprightMeter::update (float left, float right, double dt)
     if (moved) repaint();
 }
 
+void UprightMeter::paintGround (juce::Graphics& g) const
+{
+    auto r = getLocalBounds().toFloat();
+    g.setColour (juce::Colour (0xff0a090c).withAlpha (0.8f));
+    if (kind == Kind::level)
+    {
+        r = r.reduced (1.0f, 0.0f);
+        for (float x : { r.getX(), r.getRight() - levelWidth }) g.fillRoundedRectangle (juce::Rectangle<float> (x, r.getY(), levelWidth, r.getHeight()), levelWidth * 0.5f);
+        return;
+    }
+    const auto bar = r.removeFromLeft (reductionWidth);
+    g.fillRoundedRectangle (bar, reductionWidth * 0.5f);
+    g.setFont (st::fonts::medium (10.4f));
+    g.setColour (st::Theme::get().textFaint);
+    for (int db : { 0, 3, 6, 12 })
+    {
+        const float y = bar.getY() + 4.0f + (bar.getHeight() - 8.2f) * (float) db / 12.0f;
+        g.drawText (juce::String (db), juce::Rectangle<float> (16.0f, 12.0f).withCentre ({ r.getX() + 9.2f, y }), juce::Justification::centred, false);
+    }
+}
+
 void UprightMeter::paint (juce::Graphics& g)
 {
     const auto& t = st::Theme::get();
@@ -63,14 +86,12 @@ void UprightMeter::paint (juce::Graphics& g)
     {
         // the marks of the held peaks reach a little over the bars
         r = r.reduced (1.0f, 0.0f);
-        constexpr float w = 5.0f, lo = -54.0f;
+        constexpr float w = levelWidth, lo = lowest;
         for (int i = 0; i < 2; ++i)
         {
             const auto& m = i == 0 ? a : b;
             const auto& held = i == 0 ? peakA : peakB;
             const auto bar = juce::Rectangle<float> (i == 0 ? r.getX() : r.getRight() - w, r.getY(), w, r.getHeight());
-            g.setColour (juce::Colour (0xff0a090c).withAlpha (0.8f));
-            g.fillRoundedRectangle (bar, w * 0.5f);
             if (const float n = m.norm (lo, 0.0f); n > 0.01f)
             {
                 const auto fill = bar.withTop (bar.getBottom() - bar.getHeight() * n);
@@ -85,20 +106,11 @@ void UprightMeter::paint (juce::Graphics& g)
         }
         return;
     }
-    const auto bar = r.removeFromLeft (5.5f);
-    g.setColour (juce::Colour (0xff0a090c).withAlpha (0.8f));
-    g.fillRoundedRectangle (bar, 2.75f);
+    const auto bar = r.removeFromLeft (reductionWidth);
     if (const float n = juce::jlimit (0.0f, 1.0f, -reduction / 12.0f); n > 0.002f)
     {
         g.setColour (live().withAlpha (juce::jmin (1.0f, n * 30.0f)));
-        g.fillRoundedRectangle (bar.withHeight (juce::jmax (bar.getWidth(), bar.getHeight() * n)), 2.75f);
-    }
-    g.setFont (st::fonts::medium (10.4f));
-    g.setColour (t.textFaint);
-    for (int db : { 0, 3, 6, 12 })
-    {
-        const float y = bar.getY() + 4.0f + (bar.getHeight() - 8.2f) * (float) db / 12.0f;
-        g.drawText (juce::String (db), juce::Rectangle<float> (16.0f, 12.0f).withCentre ({ r.getX() + 9.2f, y }), juce::Justification::centred, false);
+        g.fillRoundedRectangle (bar.withHeight (juce::jmax (bar.getWidth(), bar.getHeight() * n)), reductionWidth * 0.5f);
     }
 }
 
@@ -367,48 +379,71 @@ void TunerView::show (Tuner::Reading r, double dt)
         repaint (drawn.getUnion (drawn.withCentre ({ lineX (cents.current), drawn.getCentreY() })).expanded (2.0f).getSmallestIntegerContainer());
 }
 
-void TunerView::paint (juce::Graphics& g)
+namespace
+{
+    constexpr float tunerLeft = 8.2f, tunerRight = 141.6f, tunerBase = 69.4f;
+}
+
+/** The reference pitch and the note. */
+void TunerView::paintWords (juce::Graphics& g, juce::Colour reference) const
 {
     const auto& t = st::Theme::get();
     const float there = presence.current;
-    const bool over = isMouseOver();
-    constexpr float left = 8.2f, right = 141.6f, base = 69.4f;
-
-    if (const float ref = param.convertFrom0to1 (normValue); std::abs (ref - 440.0f) > 0.04f && ! isTyping())
+    constexpr float left = tunerLeft, right = tunerRight;
+    if (const float ref = param.convertFrom0to1 (normValue); std::abs (ref - 440.0f) > 0.04f)
     {
         // another reference pitch is worth a word
         g.setFont (st::fonts::medium (10.7f));
-        g.setColour (over ? t.textDim : t.textFaint);
+        g.setColour (reference);
         const auto text = juce::String (ref, std::abs (ref - std::round (ref)) < 0.05f ? 0 : 1) + " Hz";
         g.drawText (text, juce::Rectangle<float> (left, 10.4f, right - left, 14.0f), juce::Justification::centredRight, false);
     }
+    g.setFont (st::fonts::semibold (21.4f));
+    g.setColour (t.text.withAlpha (0.2f + 0.8f * there));
+    g.drawText (note < 0 || there < 0.04f ? juce::String::charToString (0x2013) : noteName (note), juce::Rectangle<float> (left - 0.6f, 26.4f, 70.0f, 24.0f), juce::Justification::centredLeft, false);
+}
+
+/** How far off, in cents. It changes far more often than the note. */
+void TunerView::paintNumber (juce::Graphics& g) const
+{
+    const auto& t = st::Theme::get();
+    const float there = presence.current;
+    constexpr float right = tunerRight;
+    const int ct = juce::roundToInt (cents.current);
+    const auto number = (ct > 0 ? "+" : "") + withMinus (juce::String (ct));
+    const auto strong = st::fonts::semibold (12.2f), plain = st::fonts::medium (12.2f);
+    const float u = st::fonts::stringWidth (plain, "ct"), w = st::fonts::stringWidth (strong, number);
+    const auto line = juce::Rectangle<float> (0.0f, 32.0f, 0.0f, 15.0f);
+    g.setFont (plain);
+    g.setColour (t.textFaint.withAlpha (there));
+    g.drawText ("ct", line.withX (right - u).withWidth (u + 2.0f), juce::Justification::centredLeft, false);
+    g.setFont (strong);
+    g.setColour ((ct == 0 ? t.text : live()).withAlpha (there));
+    g.drawText (number, line.withX (right - u - 3.1f - w).withWidth (w + 2.0f), juce::Justification::centredLeft, false);
+}
+
+void TunerView::paint (juce::Graphics& g)
+{
+    const auto& t = st::Theme::get();
+    const float there = presence.current, over = isMouseOver() ? 1.0f : 0.0f;
+    constexpr float base = tunerBase;
     if (! isTyping())
     {
-        g.setFont (st::fonts::semibold (21.4f));
-        g.setColour (t.text.withAlpha (0.2f + 0.8f * there));
-        g.drawText (note < 0 || there < 0.04f ? juce::String::charToString (0x2013) : noteName (note), juce::Rectangle<float> (left - 0.6f, 26.4f, 70.0f, 24.0f), juce::Justification::centredLeft, false);
+        words.paint (g, *this, getLocalBounds().withTrimmedBottom (24), { { (float) note, there, over, normValue }, {} },
+                     [&] (juce::Graphics& into) { paintWords (into, over > 0.0f ? t.textDim : t.textFaint); });
         if (there > 0.01f)
-        {
-            const int ct = juce::roundToInt (cents.current);
-            const auto number = (ct > 0 ? "+" : "") + withMinus (juce::String (ct));
-            const auto strong = st::fonts::semibold (12.2f), plain = st::fonts::medium (12.2f);
-            const float u = st::fonts::stringWidth (plain, "ct"), w = st::fonts::stringWidth (strong, number);
-            const auto line = juce::Rectangle<float> (0.0f, 32.0f, 0.0f, 15.0f);
-            g.setFont (plain);
-            g.setColour (t.textFaint.withAlpha (there));
-            g.drawText ("ct", line.withX (right - u).withWidth (u + 2.0f), juce::Justification::centredLeft, false);
-            g.setFont (strong);
-            g.setColour ((ct == 0 ? t.text : live()).withAlpha (there));
-            g.drawText (number, line.withX (right - u - 3.1f - w).withWidth (w + 2.0f), juce::Justification::centredLeft, false);
-        }
+            number.paint (g, *this, { 74, 28, 74, 24 }, { { there, (float) juce::roundToInt (cents.current) }, {} }, [&] (juce::Graphics& into) { paintNumber (into); });
     }
-    auto mark = [&] (float x, float bottom, float h, float w, juce::Colour c) { g.setColour (c); g.fillRoundedRectangle (x - 0.5f * w, bottom - h, w, h, 0.5f * w); };
-    const auto tick = over ? t.textFaint : juce::Colour (0xff62606a);
-    for (int i = -10; i <= 10; ++i) if (i != 0) mark (lineX ((float) i * 2.5f), base, i % 5 == 0 ? 8.6f : 6.0f, 1.0f, tick);
-    mark (lineX (0.0f), base, 13.2f, 1.45f, t.text.withAlpha (0.35f + 0.65f * there));
+    auto mark = [] (juce::Graphics& into, float x, float bottom, float h, float w, juce::Colour c) { into.setColour (c); into.fillRoundedRectangle (x - 0.5f * w, bottom - h, w, h, 0.5f * w); };
+    marks.paint (g, *this, getLocalBounds().withTop (52), { { there, over }, {} }, [&] (juce::Graphics& into)
+    {
+        const auto tick = over > 0.0f ? t.textFaint : juce::Colour (0xff62606a);
+        for (int i = -10; i <= 10; ++i) if (i != 0) mark (into, lineX ((float) i * 2.5f), base, i % 5 == 0 ? 8.6f : 6.0f, 1.0f, tick);
+        mark (into, lineX (0.0f), base, 13.2f, 1.45f, t.text.withAlpha (0.35f + 0.65f * there));
+    });
     const float x = lineX (cents.current);
     drawn = juce::Rectangle<float> (2.2f, 15.8f).withCentre ({ x, base - 6.9f });
-    if (there > 0.01f) mark (x, base + 1.0f, 15.8f, 2.1f, live().withAlpha (there));
+    if (there > 0.01f) mark (g, x, base + 1.0f, 15.8f, 2.1f, live().withAlpha (there));
 }
 
 juce::PopupMenu TunerView::menu()
@@ -441,7 +476,7 @@ void TunerView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhee
 
 //==============================================================================
 TopStrip::TopStrip (StAgProcessor& p, ViewState& v)
-    : source (p), mics (p, v), tuner (p), proc (p),
+    : ground (*this), source (p), mics (p, v), tuner (p), proc (p),
       input (valueKnob (p, ids::inputGain, "Input", "Input gain. Aim for peaks around -12 dB on the meter beside it.")),
       ceiling (valueKnob (p, ids::limiter, "Limiter", "Ceiling of the limiter")),
       output (valueKnob (p, ids::outputGain, "Output", "Output gain, after the limiter")),
@@ -453,12 +488,12 @@ TopStrip::TopStrip (StAgProcessor& p, ViewState& v)
       strings (p, ids::strings, "Strings of the guitar"),
       style (p, ids::style, "How it is played: the compressor and Squeak follow it")
 {
-    for (juce::Component* c : { (juce::Component*) &source, (juce::Component*) &mics, (juce::Component*) &tuner, (juce::Component*) input.get(), (juce::Component*) ceiling.get(),
-                                (juce::Component*) output.get(), (juce::Component*) &inMeter, (juce::Component*) &outMeter, (juce::Component*) &limitMeter, (juce::Component*) &limiterOn,
-                                (juce::Component*) &shape, (juce::Component*) &strings, (juce::Component*) &style })
-        addAndMakeVisible (c);
-    for (auto* c : std::initializer_list<juce::Component*> { &source, &mics, &shape, &strings, &style, &limiterOn, input.get(), ceiling.get(), output.get() }) c->setBufferedToImage (true);
-    setOpaque (true);                           // it paints the window's background itself
+    StillImage::keep (ground);
+    ground.setOpaque (true);                    // it paints the window's background itself
+    addAndMakeVisible (ground);
+    for (auto* c : std::initializer_list<juce::Component*> { &source, &mics, input.get(), ceiling.get(), output.get(), &limiterOn, &shape, &strings, &style }) { c->setBufferedToImage (true); ground.addAndMakeVisible (c); }
+    for (auto* c : std::initializer_list<juce::Component*> { &tuner, &inMeter, &outMeter, &limitMeter }) addAndMakeVisible (c);
+    setOpaque (true);
 }
 
 void TopStrip::tick (double dt)
@@ -475,24 +510,7 @@ void TopStrip::tick (double dt)
     tuner.tick (dt);
 }
 
-void TopStrip::paint (juce::Graphics& g)
-{
-    // a band over the whole width that never changes: one picture, put down pixel for pixel, costs a fraction of painting it.
-    // Only at whole pixel scales, where the picture falls exactly on the pixels; otherwise it would soften the text.
-    const float scale = g.getInternalContext().getPhysicalPixelScaleFactor();
-    if (scale < 1.0f || std::abs (scale - std::round (scale)) > 0.001f) { back = {}; paintBack (g); return; }
-    if (back.isNull() || ! juce::approximatelyEqual (scale, backScale) || back.getWidth() != juce::roundToInt ((float) getWidth() * scale))
-    {
-        back = juce::Image (juce::Image::RGB, juce::jmax (1, juce::roundToInt ((float) getWidth() * scale)), juce::jmax (1, juce::roundToInt ((float) getHeight() * scale)), true);
-        juce::Graphics into (back);
-        into.addTransform (juce::AffineTransform::scale (scale));
-        paintBack (into);
-        backScale = scale;
-    }
-    g.drawImageTransformed (back, juce::AffineTransform::scale (1.0f / backScale));
-}
-
-void TopStrip::paintBack (juce::Graphics& g) const
+void TopStrip::paintGround (juce::Graphics& g) const
 {
     const auto& t = st::Theme::get();
     if (auto* parent = getParentComponent())
@@ -513,10 +531,17 @@ void TopStrip::paintBack (juce::Graphics& g) const
         st::paint::fadedLine (g, { x, 14.0f }, { x, 84.0f }, juce::Colours::white.withAlpha (0.14f), 0.7f, 0.3f);
     g.setColour (juce::Colours::white.withAlpha (0.07f));
     g.fillRect (0.0f, (float) getHeight() - 0.7f, (float) getWidth(), 0.7f);
+    for (auto* meter : { &inMeter, &outMeter, &limitMeter })
+    {
+        const juce::Graphics::ScopedSaveState state (g);
+        g.setOrigin (meter->getPosition());
+        meter->paintGround (g);
+    }
 }
 
 void TopStrip::resized()
 {
+    ground.setBounds (getLocalBounds());
     inMeter.setBounds (17, 30, 14, 52);
     input->setBounds (38, 25, 80, 62);
     source.setBounds (144, 28, 46, 42);

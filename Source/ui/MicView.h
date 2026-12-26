@@ -5,6 +5,7 @@
 #include "MicStage.h"
 #include "MicPanel.h"
 #include "MicCards.h"
+#include "Still.h"
 
 namespace stag
 {
@@ -36,6 +37,8 @@ private:
     StAgProcessor& proc;
     ViewState& view;
     MicStage stage;
+    /** The glass and the panel on it: nothing in there moves with the music, so it is kept as an image. */
+    struct Pane : juce::Component { Pane() { setInterceptsMouseClicks (false, true); } } pane;
     st::FrostPane glass;
     MicPanel panel;
     MicCards cards;

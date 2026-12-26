@@ -117,7 +117,6 @@ EffectDetail::EffectDetail (StAgProcessor& p, const CardFeed& feed, ModuleId m) 
     const int x = full ? kSmallBlock : kBlock, w = getWidth() - kPad - x;
     auto main = juce::Rectangle<int> (kPad, kRows[2], full ? kSmallPicture : kPicture, kFieldHeight);
     picture.setBounds (main.withY (kPictureTop).withHeight (kPictureHeight));
-    picture.setBufferedToImage (true);
     addAndMakeVisible (picture);
     if (m == ModuleId::widen)
     {

@@ -300,21 +300,34 @@ void MicStage::paintRings (juce::Graphics& g, const Mic& mic, juce::Colour colou
 
 void MicStage::paintMicHandle (juce::Graphics& g, const Mic& mic, int index) const
 {
+    const float on = mic.chosen.current, alpha = juce::jmap (mic.lit.current, 0.42f, 1.0f), hover = mic.hover.current;
+    const auto warm = style::controlColour(), purple = style::liveColour();
+    const auto colour = warm.interpolatedWith (purple, on);
+    auto disc = [&mic] (float r) { return juce::Rectangle<float> (2.0f * r, 2.0f * r).withCentre (mic.at); };
+    // a soft shadow below
+    mic.shadow.paint (g, *this, juce::Rectangle<float> (66.0f, 66.0f).withCentre (mic.at.translated (0.0f, 4.0f)).getSmallestIntegerContainer(), { { mic.at.x, mic.at.y, alpha }, {} }, [&] (juce::Graphics& into)
+    {
+        const auto c = mic.at.translated (0.0f, 4.0f);
+        juce::ColourGradient shadow (juce::Colours::black.withAlpha (0.6f * alpha), c, juce::Colours::transparentBlack, c.translated (32.0f, 0.0f), true);
+        shadow.addColour (0.55, juce::Colours::black.withAlpha (0.55f * alpha));
+        into.setGradientFill (shadow);
+        into.fillEllipse (juce::Rectangle<float> (64.0f, 64.0f).withCentre (c));
+    });
+    paintRings (g, mic, colour, alpha);
+    const auto plate = mic.labelAt (mic.at, mic.labelNow);
+    const StillPicture::Key key { { mic.at.x, mic.at.y, alpha, on, hover, (float) mic.model, plate.getX(), plate.getY(), plate.getWidth(), mic.labelFade.current, entry.isOpen() && index == chosen ? 1.0f : 0.0f }, mic.where };
+    mic.body.paint (g, *this, disc (haloRadius + 2.0f).getUnion (plate.expanded (3.0f)).getSmallestIntegerContainer(), key, [&] (juce::Graphics& into) { paintMicBody (into, mic, index); });
+}
+
+/** The handle itself with its label. */
+void MicStage::paintMicBody (juce::Graphics& g, const Mic& mic, int index) const
+{
     const auto& t = st::Theme::get();
     const auto white = juce::Colours::white;
     const float on = mic.chosen.current, alpha = juce::jmap (mic.lit.current, 0.42f, 1.0f), hover = mic.hover.current;
     const auto warm = style::controlColour(), purple = style::liveColour();
     const auto colour = warm.interpolatedWith (purple, on);
     auto disc = [&mic] (float r) { return juce::Rectangle<float> (2.0f * r, 2.0f * r).withCentre (mic.at); };
-    // a soft shadow below
-    {
-        const auto c = mic.at.translated (0.0f, 4.0f);
-        juce::ColourGradient shadow (juce::Colours::black.withAlpha (0.6f * alpha), c, juce::Colours::transparentBlack, c.translated (32.0f, 0.0f), true);
-        shadow.addColour (0.55, juce::Colours::black.withAlpha (0.55f * alpha));
-        g.setGradientFill (shadow);
-        g.fillEllipse (juce::Rectangle<float> (64.0f, 64.0f).withCentre (c));
-    }
-    paintRings (g, mic, colour, alpha);
     if (on > 0.01f)
     {
         const float a = (0.24f + 0.08f * hover) * on * alpha;

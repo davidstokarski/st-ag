@@ -9,6 +9,8 @@
  #include <time.h>
 #endif
 
+void printPictureCost();                 // DisplayTests.cpp
+
 namespace test
 {
 namespace
@@ -124,13 +126,17 @@ namespace
                 {
                     ed.reset (p->createEditor());
                     ed->setSize (juce::roundToInt ((float) StAgEditor::designWidth * j.scale), juce::roundToInt ((float) StAgEditor::designHeight * j.scale));
+                    dynamic_cast<StAgEditor&> (*ed).driveFramesManually();       // the same picture in every run
                 }
                 ticks = 0;
                 opened = false;
             }
             runGuitar (*p, 2);
+            if (auto* e = dynamic_cast<StAgEditor*> (ed.get())) e->stepFrame (1024.0 / 48000.0);
             if (! opened && ticks > 6) { if (j.afterOpen) j.afterOpen (dynamic_cast<StAgEditor&> (*ed)); opened = true; }
-            if (++ticks > j.ticks)
+            // drawn a few times over: what is kept from one frame to the next is in the picture as well
+            if (++ticks > j.ticks - 5 && ticks <= j.ticks) ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
+            if (ticks > j.ticks)
             {
                 auto file = shotDir.getChildFile (j.name + ".png");
                 file.deleteFile();
@@ -150,7 +156,7 @@ namespace
         const juce::String getApplicationName() override { return "StAgSnapshots"; }
         const juce::String getApplicationVersion() override { return "1"; }
         bool moreThanOneInstanceAllowed() override { return true; }
-        void initialise (const juce::String&) override { shotDir.createDirectory(); s = std::make_unique<Snapshots>(); s->startTimerHz (60); }
+        void initialise (const juce::String&) override { shotDir.createDirectory(); s = std::make_unique<Snapshots>(); s->startTimer (4); }
         void shutdown() override { s.reset(); }
         void anotherInstanceStarted (const juce::String&) override {}
         void systemRequestedQuit() override { quit(); }
@@ -162,6 +168,14 @@ namespace
 
     Shot design ("01_design", designState);
     Shot empty  ("02_empty", {});
+    // the window made smaller and larger
+    void openCard (StAgProcessor& p, stag::ModuleId m) { designState (p); p.uiState.setProperty ("card", (int) m, nullptr); }
+    Shot small75       ("size_75_eq", designState, {}, 0.75f);
+    Shot small75comp   ("size_75_compress", [] (StAgProcessor& p) { openCard (p, stag::ModuleId::compress); }, {}, 0.75f, 240);
+    Shot small75reverb ("size_75_reverb", [] (StAgProcessor& p) { openCard (p, stag::ModuleId::reverb); }, {}, 0.75f);
+    Shot small75mics   ("size_75_mics", [] (StAgProcessor& p) { designState (p); p.uiState.setProperty ("view", 1, nullptr); }, {}, 0.75f);
+    Shot size87        ("size_87_eq", designState, {}, 0.87f);
+    Shot size120       ("size_120_body", [] (StAgProcessor& p) { openCard (p, stag::ModuleId::body); }, {}, 1.2f);
 }
 
 static int run (int argc, char** argv)
@@ -179,6 +193,7 @@ static int run (int argc, char** argv)
     }
 
     juce::ScopedJuceInitialiser_GUI gui;
+    if (args.contains ("--picture-cost")) { printPictureCost(); return 0; }
     if (args.contains ("--load"))       // processor time while it plays, as a DAW's meter shows it (options: st_load.h)
     {
         StAgProcessor p;
@@ -195,6 +210,17 @@ static int run (int argc, char** argv)
         page ("mics", 1, (int) stag::ModuleId::eq, 1);
         const auto wanted = value ("--page");
         for (auto& [name, open] : pages) if (name == wanted) open();
+        if (args.contains ("--presets-open"))
+        {
+            p.setPlayConfigDetails (2, 2, 48000.0, 512);
+            p.prepareToPlay (48000.0, 512);
+            st::LoadTest load (p);
+            load.prepareEditor = [] (juce::AudioProcessorEditor& e) { if (auto* editor = dynamic_cast<StAgEditor*> (&e)) editor->openPresets(); };
+            load.run ("presets open, playing", true, true);
+            load.run ("presets open, silent", true, false);
+            load.close();
+            return 0;
+        }
         return st::runLoadTool (p, args, wanted.isEmpty() ? pages : decltype (pages)());
     }
     const auto only = juce::StringArray::fromTokens (value ("--only"), ",", "");
