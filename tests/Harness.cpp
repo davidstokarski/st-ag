@@ -168,6 +168,7 @@ namespace
 
     Shot design ("01_design", designState);
     Shot empty  ("02_empty", {});
+    Shot presets ("03_presets", designState, [] (StAgEditor& e) { e.openPresets(); });
     // the window made smaller and larger
     void openCard (StAgProcessor& p, stag::ModuleId m) { designState (p); p.uiState.setProperty ("card", (int) m, nullptr); }
     Shot small75       ("size_75_eq", designState, {}, 0.75f);

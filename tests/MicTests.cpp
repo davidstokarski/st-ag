@@ -723,17 +723,20 @@ static test::Suite micStress ("mics: stress", []
 });
 
 #if JUCE_MAC
+#include <pthread.h>
 extern "C" void (*malloc_logger) (uint32_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uint32_t);
 #endif
 namespace
 {
-/** Counts what this thread allocates or frees while it lives (macOS). */
+/** Counts what this thread allocates or frees while it lives (macOS). What the system calls for every allocation must not
+    allocate itself: a thread_local would, the first time another thread comes by, and that call would call it again without end. */
 struct MemoryWatch
 {
-    static inline thread_local int count = 0;
+    static inline int count = 0;
    #if JUCE_MAC
-    static void seen (uint32_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uint32_t) { ++count; }
-    MemoryWatch() { count = 0; malloc_logger = seen; }
+    static inline pthread_t watched {};
+    static void seen (uint32_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uint32_t) { if (pthread_equal (pthread_self(), watched) != 0) ++count; }
+    MemoryWatch() { count = 0; watched = pthread_self(); malloc_logger = seen; }
     ~MemoryWatch() { malloc_logger = nullptr; }
    #endif
 };
