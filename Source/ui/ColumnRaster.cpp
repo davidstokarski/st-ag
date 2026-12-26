@@ -267,7 +267,7 @@ void ColumnRaster::draw (juce::Graphics& g)
 {
     shown = true;
     juce::Graphics::ScopedSaveState state (g);
-    g.addTransform (juce::AffineTransform::translation (-phase.x, -phase.y).scaled (1.0f / scale));
+    g.addTransform (juce::AffineTransform::translation (st::paint::pastThePixel - phase.x, st::paint::pastThePixel - phase.y).scaled (1.0f / scale));
     g.setOpacity (1.0f);
     const auto part = juce::Rectangle<int>::leftTopRightBottom (front.c0, front.r0, front.c1, front.r1);
     if (groundReady)

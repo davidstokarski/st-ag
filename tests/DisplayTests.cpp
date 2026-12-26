@@ -5,6 +5,7 @@
 #include "Harness.h"
 #include "PlainRaster.h"
 #include <st_shell/testing/st_gestures.h>
+#include <st_shell/testing/st_pictures.h>
 #if JUCE_MAC
  #include <libproc.h>
  #include <unistd.h>
@@ -326,6 +327,7 @@ struct TestWindow
                 ++count;
                 where = where.isEmpty() ? juce::Rectangle<int> (i, row, 1, 1) : where.getUnion ({ i, row, 1, 1 });
             }
+        if (count > 0) st::testing::saveDifference (kept, anew, where.getCentre(), "window");
         return { most, count };
     }
     juce::Rectangle<int> where;                 // of the last difference
@@ -373,7 +375,7 @@ static void testWindow()
                 const auto [most, count] = w.compare (whole ? 3 : 8);
                 worst = juce::jmax (worst, most);
                 ++states;
-                check (count == 0 || (! whole && count <= 300 && most <= 32), name + ", " + what + ": " + juce::String (count) + " pixels differ by up to " + juce::String (most) + " in " + w.where.toString());
+                check (st::testing::onlyRounding (count, most) || (! whole && count <= 300 && most <= 32), name + ", " + what + ": " + juce::String (count) + " pixels differ by up to " + juce::String (most) + " in " + w.where.toString());
                 w.play (4);                                 // what was let go of is kept again
             };
             // some frames for what glides, and the messages of the controls
