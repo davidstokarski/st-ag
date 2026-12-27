@@ -14,8 +14,6 @@ public:
     MicCards (StAgProcessor&, ViewState&);
     ~MicCards() override;
     void tick (double dt);
-    /** The gaps between the cards belong to nobody. */
-    bool hitTest (int, int) override { return false; }
     void resized() override;
     juce::Component& card (MicModel) noexcept;
     /** What a microphone sounds like, in a few plain words. */

@@ -157,6 +157,7 @@ struct MicCards::Card : public juce::Component, public juce::SettableTooltipClie
 MicCards::MicCards (StAgProcessor& p, ViewState& v) : proc (p), view (v)
 {
     juce::ignoreUnused (proc, view);
+    setInterceptsMouseClicks (false, true);          // the gaps between the cards belong to nobody
     for (int i = 0; i < (int) MicModel::count; ++i) addAndMakeVisible (*(cards[(size_t) i] = std::make_unique<Card> (p, v, (MicModel) i)));
 }
 

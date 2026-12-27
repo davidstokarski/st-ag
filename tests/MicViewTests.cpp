@@ -217,6 +217,16 @@ static test::Suite cards ("mic view: cards, tabs, back", []
     click (v.getCards().card (MicModel::large414));
     test::check (w.p.undoManager.getUndoDescriptions().size() == 1, "the same card again changes nothing");
 
+    // the mouse really gets to the cards: whatever the window finds at their middle is the card itself
+    for (int i = 0; i < (int) MicModel::count; ++i)
+    {
+        auto& card = v.getCards().card ((MicModel) i);
+        auto& content = w.e().getContent();              // the editor itself is not on a screen here, so it would find nothing
+        test::check (content.getComponentAt (content.getLocalPoint (&card, card.getLocalBounds().toFloat().getCentre())) == &card, juce::String ("a click in the window reaches the card ") + micName ((MicModel) i));
+    }
+    const auto gap = (v.getCards().card (MicModel::small84).getBounds().getCentre() + v.getCards().card (MicModel::small451).getBounds().getCentre()) / 2;
+    test::check (v.getCards().getComponentAt (gap) == nullptr, "the gaps between the cards belong to nobody");
+
     auto& tabs = v.getPanel().tabs();
     w.click (tabs, { (float) tabs.getWidth() * 0.8f, 10.0f });
     test::check (w.p.uiState["mic"].equals (1), "the tab Body");
