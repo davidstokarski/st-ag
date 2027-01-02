@@ -381,7 +381,7 @@ int MicStage::micAt (juce::Point<float> p) const
 void MicStage::mouseMove (const juce::MouseEvent& e)
 {
     const int now = micAt (e.position);
-    if (now == over) return;
+    if (now == over || wheelTurn.isResting (e)) return;
     over = now;
     setMouseCursor (over >= 0 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
 }
@@ -448,7 +448,8 @@ void MicStage::mouseDoubleClick (const juce::MouseEvent& e)
 
 void MicStage::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    const int m = micAt (e.position);
+    if (! wheelTurn.goesOn (e) || wheelMic < 0) wheelMic = micAt (e.position);
+    const int m = wheelMic;
     if (m < 0 || held >= 0) { juce::Component::mouseWheelMove (e, w); return; }
     if (wheelTurn.turn (param (m, "dist"), &proc.undoManager, e, w)) nameStep (juce::String (micTitle (m)) + " Mic  " + placeText (m));
 }

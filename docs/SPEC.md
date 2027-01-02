@@ -62,7 +62,7 @@ the card's switch (`eq_on`) both.
 - **EQ tile**: tabs Profile | Manual, each with a small light (filled = the layer is on, ring = off or not analyzed yet).
   Profile not analyzed: 1B. Listening: 1C. Done: 1D (eight profiles with their curve, "Your guitar: Analyzed x", Blend, Smooth).
   Manual: 1A (band arrows and number, frequency, Q, frequency scale with Q grips, Gain dial with the dynamic range as its outer ring,
-  threshold with Auto, Attack, Release, Density, the five small buttons dynamics on / spectral / tilt / listen to the trigger /
+  threshold (by hand when dragged, turned or typed, its reset is Auto) with Auto, Attack, Release, Density, the five small buttons dynamics on / spectral / tilt / listen to the trigger /
   clear, Depth, shape, placement, scale, band on / solo / split / delete).
 - **Mic view** (1E, 1F): "Effects" back button, guitar drawn from rings (`guitar::outline`), six strings that move with the sound, both
   mics to drag with name, place (`guitar::placeName`) and distance; the chosen one purple with its rings. Panel right x 860..1083,

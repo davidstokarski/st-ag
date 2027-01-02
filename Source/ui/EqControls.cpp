@@ -363,8 +363,7 @@ void EqScale::endDrag()
 void EqScale::mouseMove (const juce::MouseEvent& e)
 {
     const auto z = zoneAt (e.position);
-    if (e.position.getDistanceFrom (wheelAt) > wheelStays) wheelOver = Zone::none;
-    if (z == over) return;
+    if (z == over || wheelTurn.isResting (e)) return;
     over = z;
     setMouseCursor (z == Zone::none ? juce::MouseCursor::NormalCursor : z == Zone::ruler ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::LeftRightResizeCursor);
     repaint();
@@ -436,7 +435,7 @@ void EqScale::mouseDoubleClick (const juce::MouseEvent& e)
 
 void EqScale::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    if (wheelOver == Zone::none) { wheelOver = zoneAt (e.position); wheelAt = e.position; }
+    if (! wheelTurn.goesOn (e) || wheelOver == Zone::none) wheelOver = zoneAt (e.position);
     if (wheelOver != Zone::none && drag == Zone::none) turnWheel (wheelOver == Zone::ruler ? param : qParam, e, w);
 }
 
@@ -509,8 +508,8 @@ namespace
     constexpr float gainOuter = 35.0f, gainRing = 29.5f, gainFace = 23.6f;
 }
 
-EqGainDial::EqGainDial (StAgProcessor& p, int band)
-    : EqDial (p, ids::band (band, "gain"), "Gain", "", gainFace), range (p.param (ids::band (band, "dyn_range")))
+EqGainDial::EqGainDial (StAgProcessor& p, int b)
+    : EqDial (p, ids::band (b, "gain"), "Gain", "", gainFace), proc (p), band (b), range (p.param (ids::band (b, "dyn_range")))
 {
     setRecessed (true);
     setBipolar (true);
@@ -603,7 +602,7 @@ void EqGainDial::typeRange()
     valueEntry.open (*this, entryArea(), signedValue (range.convertFrom0to1 (range.getValue())).replaceCharacter ((juce::juce_wchar) 0x2212, '-') + " dB", [this] (const juce::String& text)
     {
         if (undo != nullptr) undo->beginNewTransaction ("Dynamic range");
-        setRange (st::params::parseDb (text.replaceCharacter ((juce::juce_wchar) 0x2212, '-')));
+        turnRange ([&] { setRange (st::params::parseDb (text.replaceCharacter ((juce::juce_wchar) 0x2212, '-'))); });
     });
     repaint();
 }
@@ -675,7 +674,7 @@ void EqSlopeDial::paint (juce::Graphics& g)
 EqThreshold::EqThreshold (StAgProcessor& p, int b) : ParameterControl (p.param (ids::band (b, "dyn_thresh")), &p.undoManager), proc (p), band (b)
 {
     setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
-    setTooltip ("Threshold: above it the dynamics of the band set in. Drag it or use the wheel (Shift = fine), double-click or A lets it find its own level");
+    setTooltip ("Threshold: above it the dynamics of the band set in. Drag it or use the wheel (Shift = fine), double-click types it, " + juce::String (st::platform::kCmdKey) + "-click or A lets it find its own level");
     automatic = isOn (proc, ids::band (band, "dyn_auto"));
     shown = param.convertFrom0to1 (normValue);
     StillImage::keepLive (*this);
@@ -728,12 +727,7 @@ void EqThreshold::setAutomatic (bool b)
 void EqThreshold::mouseDown (const juce::MouseEvent& e)
 {
     if (e.mods.isPopupMenu()) { showContextMenu ({}); return; }
-    if (e.mods.isAltDown() || e.mods.isCommandDown())
-    {
-        const EqStep step (proc, "Auto threshold");
-        setAutomatic (true);
-        return;
-    }
+    if (e.mods.isAltDown() || e.mods.isCommandDown()) { resetToDefault(); return; }
     drag.begin (*this, e, param.convertTo0to1 (shown), st::feel::pixelsFor (param));
 }
 
@@ -767,8 +761,24 @@ juce::String EqThreshold::valueInHand() const
 
 void EqThreshold::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (e.mods.isAnyModifierKeyDown()) return;
+    auto* panel = getParentComponent();
+    if (panel == nullptr || e.mods.isAnyModifierKeyDown()) return;
     endEdit();
+    drag.end (e);
+    // (live as this is, so that it lies over it; a little to the left, clear of the next caption)
+    StillImage::keepLive (valueEntry.open (*panel, getBounds().withSizeKeepingCentre (50, 18).translated (-6, 0), st::params::formatDb (shown, 1), [this] (const juce::String& text)
+    {
+        const auto v = st::params::readValue (param, text);
+        if (! v) return;
+        const EqStep step (proc, "Threshold");
+        setAutomatic (false);
+        eqbands::set (proc, band, "dyn_thresh", param.convertFrom0to1 (*v));
+        nameUndoStep();
+    }));
+}
+
+void EqThreshold::resetToDefault()
+{
     const EqStep step (proc, "Auto threshold");
     setAutomatic (true);
 }

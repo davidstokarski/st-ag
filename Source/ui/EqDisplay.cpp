@@ -350,8 +350,7 @@ juce::String EqDisplay::getTooltip()
 
 void EqDisplay::mouseMove (const juce::MouseEvent& e)
 {
-    if (e.eventComponent != this) return;
-    if (e.position.getDistanceFrom (wheelAt) > wheelStays) wheelBand = -1;
+    if (e.eventComponent != this || wheelTurn.isResting (e)) return;
     const int h = bandAt (e.position);
     const bool r = h < 0 && rangeMarker().getDistanceFrom (e.position) < 11.0f;
     if (h == hover && r == hoverRange) return;
@@ -568,16 +567,15 @@ void EqDisplay::mouseDoubleClick (const juce::MouseEvent& e)
 
 void EqDisplay::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    const bool same = wheelBand >= 0 && isOn (proc, ids::band (wheelBand, "used"));
-    const int over = same ? wheelBand : bandAt (e.position), band = over >= 0 ? over : view.openCard() == ModuleId::eq && ! view.profileTab() ? view.band() : -1;
+    if (! wheelTurn.goesOn (e) || (wheelBand >= 0 && ! isOn (proc, ids::band (wheelBand, "used")))) wheelBand = -1;
+    const int over = wheelBand >= 0 ? wheelBand : bandAt (e.position), band = over >= 0 ? over : view.openCard() == ModuleId::eq && ! view.profileTab() ? view.band() : -1;
     if (band < 0 || drag != Drag::none) { juce::Component::mouseWheelMove (e, w); return; }
     if (w.isInertial) return;
     // plain: Q, of cuts the slope (Shift: their Q); Alt: the dynamic range; Cmd: the gain
     const auto shape = proc.readBand (band).shape;
     const bool gains = st::dsp::eq::hasGain (shape);
     const char* suffix = gains && e.mods.isAltDown() ? "dyn_range" : gains && e.mods.isCommandDown() ? "gain" : eqbands::isCut (shape) && ! e.mods.isShiftDown() ? "slope" : "q";
-    wheelTurn.turn (proc.param (ids::band (band, suffix)), &proc.undoManager, e, w);
-    if (! same) wheelAt = e.position;
+    if (wheelTurn.turn (proc.param (ids::band (band, suffix)), &proc.undoManager, e, w) && gains && e.mods.isAltDown()) eqbands::rangeMoved (proc, band);
     wheelBand = band;
     wheelLeft = 0.6;
 }

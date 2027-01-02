@@ -141,6 +141,8 @@ void invertGain (StAgProcessor& p, int band)
     set (p, band, "gain", -b.gain);
 }
 
+void rangeMoved (StAgProcessor& p, int band) { if (! isOn (p, ids::band (band, "dyn_on"))) set (p, band, "dyn_on", 1.0f); }
+
 float cutDb (float q, int slope) noexcept { return slopeToOrder (slope) < 2 ? -3.01f : 20.0f * std::log10 (q / 0.7071f) - 3.01f; }
 float qForCutDb (float db) noexcept { return juce::jlimit (0.1f, 30.0f, 0.7071f * std::pow (10.0f, (db + 3.01f) / 20.0f)); }
 

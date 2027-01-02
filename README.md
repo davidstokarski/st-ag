@@ -58,10 +58,12 @@ Gestures, as everywhere in the family: drag or use the wheel to change, hold Shi
 value, Cmd-click (Ctrl-click on Windows and Linux) to reset, right-click for the menu. While a knob or a number turns the pointer is
 hidden; afterwards it is back where the drag began.
 
-In the EQ's display, drag a dot for frequency and gain (Alt holds to one axis); the wheel over it sets Q, with Cmd the gain, with Alt the
-dynamic range, and over a cut its slope. **Shift-Cmd-click** (Shift-Ctrl-click on Windows and Linux) **inverts the gain**: boost to find the
-spot, then turn it into the same cut. A band that becomes dynamic begins with a range of 1 dB; pull its arrows, or the ring around the Gain
-dial, for more.
+In the EQ's display, drag a dot for frequency and gain (Alt holds to one axis); the wheel over it sets Q, with Cmd the gain, with Alt
+the dynamic range (which makes the band dynamic, as the ring around the Gain dial does), and over a cut its slope. **Shift-Cmd-click**
+(Shift-Ctrl-click on Windows and Linux) **inverts the gain**: boost to find the spot, then turn it into the same cut. A band that
+becomes dynamic begins with a range of 1 dB; pull its arrows, or the ring around the Gain dial, for more. The threshold finds its own
+level until you drag it, turn the wheel over it or double-click it to type one; Cmd-click it, or click the **A** above it, and it does
+so again.
 
 ## Build & test
 

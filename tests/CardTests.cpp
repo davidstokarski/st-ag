@@ -6,6 +6,7 @@
 #include <ui/Cards.h>
 #include <ui/TopStrip.h>
 #include <st_shell/testing/st_gestures.h>
+#include <st_shell/testing/st_window.h>
 
 #if ! JUCE_WINDOWS
 #include <cstdlib>
@@ -97,6 +98,26 @@ namespace
     /** Milliseconds of work of this thread: what other programs on the machine do doesn't count. */
     double busy() { return test::threadMs(); }
 }
+
+//==============================================================================
+/** As the system sends it, through the window: whatever moves away from under the pointer, it is what the first notch turned. */
+static test::Suite wheel ("cards: the wheel over every control of every open card, with the mouse at rest", []
+{
+    Window w;
+    st::testing::Window screen (w.ed->getWidth(), w.ed->getHeight());
+    screen.addAndMakeVisible (*w.ed);
+    for (int m = 0; m < kNumModules; ++m)
+    {
+        ViewState (w.p).setOpenCard ((ModuleId) m);
+        w.settle();
+        for (int mods : { 0, (int) juce::ModifierKeys::shiftModifier })
+        {
+            const int n = st::testing::checkWheel (w.p, *w.ed, [&] { st::pumpMessages (0.001); w.frames (1); }, [&] (bool ok, const juce::String& what) { check (ok, juce::String (moduleName ((ModuleId) m)) + ", " + what); }, mods);
+            check (n > 5, juce::String (moduleName ((ModuleId) m)) + ": " + juce::String (n) + " controls take it");
+        }
+    }
+    screen.removeChildComponent (w.ed.get());
+});
 
 //==============================================================================
 static test::Suite dragging ("cards: dragging changes the order once", []

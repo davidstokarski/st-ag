@@ -98,6 +98,7 @@ private:
     st::PointerTrail trail;
     st::ValueDrag distance;
     st::WheelTurn wheelTurn;
+    int wheelMic = -1;                                      // what the wheel turns, also when its label moves away
     st::ValueEntry entry;
 
     bool readSettings();

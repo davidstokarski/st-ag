@@ -1,6 +1,7 @@
 #include "Harness.h"
 #include <ui/EqTile.h>
 #include <st_shell/testing/st_gestures.h>
+#include <st_shell/testing/st_window.h>
 
 using namespace stag;
 using test::check;
@@ -73,15 +74,15 @@ void freshDynamics (StAgProcessor& p)
     test::setBand (p, 3, "dyn_range", eqbands::newRangeDb);
     test::setBand (p, 3, "dyn_auto", 0.0f);
 }
+EqThreshold* thresholdIn (juce::Component& c)
+{
+    if (auto* t = dynamic_cast<EqThreshold*> (&c)) return t;
+    for (auto* k : c.getChildren()) if (auto* t = thresholdIn (*k)) return t;
+    return nullptr;
+}
 void holdThreshold (StAgEditor& e)
 {
-    std::function<EqThreshold* (juce::Component&)> find = [&] (juce::Component& c) -> EqThreshold*
-    {
-        if (auto* t = dynamic_cast<EqThreshold*> (&c)) return t;
-        for (auto* k : c.getChildren()) if (auto* t = find (*k)) return t;
-        return nullptr;
-    };
-    if (auto* t = find (e))
+    if (auto* t = thresholdIn (e))
     {
         const auto down = st::testing::mouseEvent (*t, t->getLocalBounds().toFloat().getCentre());
         t->mouseDown (down);
@@ -89,6 +90,7 @@ void holdThreshold (StAgEditor& e)
     }
 }
 test::Shot range      ("eq_5A_range_small", freshDynamics, holdThreshold);
+test::Shot typeThresh ("eq_5C_typing_threshold", freshDynamics, [] (StAgEditor& e) { if (auto* t = thresholdIn (e)) st::testing::doubleClick (*t, t->getLocalBounds().toFloat().getCentre()); });
 test::Shot rangeSmall ("eq_5B_range_small_75", freshDynamics, holdThreshold, 0.75f);
 test::Shot cardNoise    ("eq_3A_denoise",  [] (StAgProcessor& p) { otherCard (p, ModuleId::deNoise); });
 test::Shot cardSqueak   ("eq_3B_squeak",   [] (StAgProcessor& p) { otherCard (p, ModuleId::squeak); });
@@ -354,6 +356,23 @@ static test::Suite feel ("eq view: speeds, dynamics, inverting", []
     check (near (w.band (0).dynRange, -1.4f, 0.02f), "Shift is a fifth: " + juce::String (w.band (0).dynRange));
     wheel (d, d.handle (0), 0.0f, 0.25f, alt);
     check (near (w.band (0).dynRange, -1.2f, 0.02f), "Alt and a notch: 0.2 dB of range");
+    // whatever moves the range by hand makes the band dynamic, in the same step
+    auto& ring = manual.getBand()->gain;
+    const juce::Point<float> onRing (middle (ring).x, middle (ring).y - 29.0f);
+    for (auto [how, move] : { std::pair<const char*, std::function<void()>> { "a notch over the ring", [&] { wheel (ring, onRing, 0.0f, 0.25f); } }, { "a drag of the ring", [&] { drag (ring, onRing, onRing.translated (0.0f, -40.0f)); } },
+                              { "Alt and a notch over the dot", [&] { wheel (d, d.handle (0), 0.0f, 0.25f, alt); } } })
+    {
+        test::setBand (w.p, 0, "dyn_on", 0.0f);
+        w.settle();
+        fresh();
+        const float was = w.band (0).dynRange;
+        move();
+        check (w.band (0).isDynamic() && ! near (w.band (0).dynRange, was, 0.1f) && steps() == 1, juce::String (how) + " switches dynamics on, one step: " + juce::String (w.band (0).dynRange));
+        w.undo();
+        check (! w.band (0).dynOn && near (w.band (0).dynRange, was, 0.001f), "and one undo switches them off again");
+    }
+    test::setBand (w.p, 0, "dyn_on", 1.0f);
+    w.settle();
     manual.getBand()->clear.onClick();
     manual.getBand()->spectral.onClick();
     check (near (w.band (0).dynRange, -1.0f, 0.001f) && w.band (0).isSpectral(), "a spectral one, too");
@@ -388,6 +407,31 @@ static test::Suite feel ("eq view: speeds, dynamics, inverting", []
     check (w.band (0).dynAuto, "one undo and it finds its place by itself again");
     w.settle();
     check (threshold.valueInHand().isEmpty(), "the value leaves again");
+    fresh();
+    for (auto [typed, by] : { std::pair ("-20 dB", true), { "", false }, { "loud", false } })
+    {
+        test::setBand (w.p, 0, "dyn_auto", 1.0f);
+        w.settle();
+        fresh();
+        doubleClick (threshold, middle (threshold));
+        auto* field = st::testing::openField (manual);
+        check (field != nullptr && w.band (0).dynAuto, "a double-click opens a field and changes nothing yet");
+        if (field == nullptr) continue;
+        field->setText (typed, false);
+        field->onReturnKey();
+        w.frames (2);
+        check (by ? ! w.band (0).dynAuto && near (w.band (0).threshold, -20.0f, 0.01f) && steps() == 1 : w.band (0).dynAuto && steps() == 0, "typed \"" + juce::String (typed) + "\": " + juce::String (w.band (0).threshold) + ", " + juce::String (steps()) + " steps");
+    }
+    test::setBand (w.p, 0, "dyn_auto", 0.0f);
+    for (int mods : { command, alt })
+    {
+        test::setBand (w.p, 0, "dyn_auto", 0.0f);
+        w.settle();
+        fresh();
+        click (threshold, middle (threshold), mods);
+        check (w.band (0).dynAuto && steps() == 1, "Cmd- or Alt-click: it finds its own level");
+    }
+    check (threshold.getTooltip().contains ("double-click types it"), "the tooltip tells: " + threshold.getTooltip());
 
     // numbers and scale
     auto& hz = manual.getBand()->frequency;
@@ -431,25 +475,32 @@ static test::Suite resting ("eq view: the wheel under a resting mouse", []
     auto& d = w.display();
     eqbands::add (w.p, w.view(), { Shape::bell, 1000.0f, 2.0f, 1.0f, 1 });
     eqbands::add (w.p, w.view(), { Shape::bell, 4000.0f, 0.0f, 1.0f, 1 });
-    w.ed->setVisible (true);
-    w.ed->addToDesktop (juce::ComponentPeer::windowIsTemporary);
+    st::testing::Window window (w.ed->getWidth(), w.ed->getHeight());
+    window.addAndMakeVisible (*w.ed);
     w.settle();
-    auto turn = [&] (juce::Component& c, juce::Point<float> at, int notches, int mods = 0)
-    {
-        const juce::ScopedValueSetter<juce::ModifierKeys> keys (juce::ModifierKeys::currentModifiers, juce::ModifierKeys (mods));
-        const auto place = w.ed->getLocalPoint (&c, at);
-        for (int i = 0; i < notches; ++i)
-        {
-            const auto shaken = place.translated ((float) (i % 3) - 1.0f, 0.0f);           // a hand is never quite still
-            w.ed->getPeer()->handleMouseWheel (juce::MouseInputSource::InputSourceType::mouse, shaken, juce::Time::currentTimeMillis(), { 0.0f, 0.25f, false, false, false });
-            st::pumpMessages (0.005);
-            w.frames (1);
-        }
-    };
+    auto turn = [&] (juce::Component& c, juce::Point<float> at, int notches, int mods = 0) { st::testing::turnWheel (c, at, notches, [&] { st::pumpMessages (0.005); w.frames (1); }, mods); };
 
     // the dot of a band that is not the selected one moves away from under the mouse
     turn (d, d.handle (0), 60, juce::ModifierKeys::commandModifier);
     check (near (w.band (0).gain, 14.0f, 0.02f) && near (w.band (1).gain, 0.0f, 0.001f), "60 notches with Cmd over a dot: 12 dB, all its own: " + juce::String (w.band (0).gain) + ", " + juce::String (w.band (1).gain));
+    turn (d, d.handle (1), 1, juce::ModifierKeys::commandModifier);
+    check (near (w.band (0).gain, 14.0f, 0.02f) && near (w.band (1).gain, 0.2f, 0.001f), "over the other dot, at once: that one: " + juce::String (w.band (1).gain));
+
+    // the same whatever it turns
+    w.view().setBand (1);
+    constexpr int shift = juce::ModifierKeys::shiftModifier, command = juce::ModifierKeys::commandModifier, alt = juce::ModifierKeys::altModifier;
+    for (auto [shape, mods, suffix, to] : { std::tuple<Shape, int, const char*, float> { Shape::bell, 0, "q", std::pow (300.0f, 0.3f) }, { Shape::bell, command | shift, "gain", 3.0f }, { Shape::bell, alt, "dyn_range", 12.0f },
+                                            { Shape::lowCut, shift, "q", std::pow (300.0f, 0.075f) }, { Shape::lowCut, 0, "slope", (float) (slopeNames.size() - 1) } })
+    {
+        for (auto [s, v] : { std::pair ("shape", (float) shape), { "gain", 0.0f }, { "q", 1.0f }, { "slope", 1.0f }, { "dyn_range", 0.0f } }) test::setBand (w.p, 0, s, v);
+        w.settle();
+        const auto other = w.band (1);
+        turn (d, d.handle (0), 60, mods);
+        const float now = raw (w.p, ids::band (0, suffix));
+        check (near (now, to, 0.02f) && near (other.gain, w.band (1).gain, 0.0f) && near (other.q, w.band (1).q, 0.0f) && near (other.dynRange, w.band (1).dynRange, 0.0f),
+               "60 notches, " + juce::String (suffix) + ": " + juce::String (now) + " of " + juce::String (to) + ", and none for the chosen band");
+    }
+    test::setBand (w.p, 0, "shape", (float) Shape::bell);
 
     // and so does a grip of Q on the scale
     test::setBand (w.p, 1, "freq", 1000.0f);
@@ -461,7 +512,7 @@ static test::Suite resting ("eq view: the wheel under a resting mouse", []
     check (near (w.band (1).freq, 1000.0f, 1.0f) && near (w.band (1).q, q * std::pow (300.0f, 0.2f), 0.05f), "40 notches over a grip: Q alone: " + juce::String (w.band (1).q) + ", " + juce::String (w.band (1).freq) + " Hz");
     turn (scale, { scale.xForHz (1000.0f) + 8.0f, 24.0f }, 4);
     check (w.band (1).freq > 1100.0f, "further away it turns what is there: " + juce::String (w.band (1).freq) + " Hz");
-    w.ed->removeFromDesktop();
+    window.removeChildComponent (w.ed.get());
 });
 
 /** The window closes, or the band goes, while the mouse button is down: the host hears the end of every gesture. */

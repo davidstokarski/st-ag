@@ -99,8 +99,7 @@ private:
     float q = 1.0f, exactQ = 1.0f;                       // exact: not rounded, during a drag
     bool qShown = true;
     Zone over = Zone::none, drag = Zone::none;
-    Zone wheelOver = Zone::none;                         // what the wheel turns: until the pointer leaves the place, also when the grip moves away
-    juce::Point<float> wheelAt;
+    Zone wheelOver = Zone::none;                         // what the wheel turns, also when the grip moves away
     st::ValueDrag hand;
     juce::Image ruler;
     float rulerScale = 0.0f;
@@ -139,13 +138,24 @@ public:
     void paint (juce::Graphics&) override;
     juce::String getTooltip() override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent& e) override { turnRange ([&] { EqDial::mouseDrag (e); }); }
     void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override { turnRange ([&] { EqDial::mouseWheelMove (e, w); }); }
 
 private:
+    StAgProcessor& proc;
+    int band;
     juce::RangedAudioParameter& range;
     float moved = 0.0f;
     bool onRing (juce::Point<float>) const;
     void setRange (float plain);
+    /** What may move the range: when it does, the band is dynamic. */
+    template <typename Turn> void turnRange (Turn&& turn)
+    {
+        const float was = range.getValue();
+        turn();
+        if (! juce::exactlyEqual (range.getValue(), was)) eqbands::rangeMoved (proc, band);
+    }
     void typeRange();
     static float angleOf (float db, float bend = 0.77f) noexcept;
 };
@@ -159,7 +169,8 @@ public:
 };
 
 /** Threshold of a band's dynamics: the level it hears rises from below, the handle is the threshold. While it finds it by
-    itself the handle moves on its own; taking hold of it sets it by hand. */
+    itself the handle moves on its own; taking hold of it, the wheel or a typed value (double-click) sets it by hand, and a reset
+    (Cmd-click) lets it find its level again. */
 class EqThreshold : public st::ParameterControl, public EqShade
 {
 public:
@@ -187,6 +198,7 @@ private:
     double wheelLeft = 0.0;                              // how long the value is still told after the wheel
     float yFor (float db) const noexcept { return juce::jmap (juce::jlimit (-80.0f, 0.0f, db), -80.0f, 0.0f, (float) getHeight() - 4.0f, 4.0f); }
     void setAutomatic (bool);
+    void resetToDefault() override;
 };
 
 /** The small symbols: lit in purple when on. */

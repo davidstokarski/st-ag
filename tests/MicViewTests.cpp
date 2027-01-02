@@ -1,5 +1,6 @@
 #include "Harness.h"
 #include <st_shell/testing/st_gestures.h>
+#include <st_shell/testing/st_window.h>
 #include <ui/MicArt.h>
 
 using namespace stag;
@@ -180,6 +181,34 @@ static test::Suite gone ("mic view: closed in the middle of a drag", []
         test::check (held && open.now == 0, "the host hears the end of the gesture" + juce::String (mods != 0 ? " (distance)" : "") + ": " + juce::String (open.now) + " stay open");
         w.p.removeListener (&open);
     }
+});
+
+/** As it comes from the system, with the resting mouse reported once more after every event: the label beside a mic grows, shrinks and changes sides. */
+static test::Suite resting ("mic view: the wheel under a resting mouse", []
+{
+    Window w;
+    auto& s = w.stage();
+    st::testing::Window window (w.editor->getWidth(), w.editor->getHeight());
+    window.addAndMakeVisible (*w.editor);
+    w.frames();
+    auto turn = [&] (juce::Point<float> at, int notches, float up, int mods = 0) { st::testing::turnWheel (s, at, notches, [&] { st::pumpMessages (0.005); w.frames (1); }, mods, up); };
+    auto& d0 = w.p.param (ids::mic (0, "dist"));
+    auto& d1 = w.p.param (ids::mic (1, "dist"));
+    for (int mods : { 0, (int) Keys::shiftModifier })
+        for (int part = 0; part < 3; ++part)
+        {
+            d0.setValueNotifyingHost (0.9f);
+            w.frames();
+            const auto label = s.labelOf (0);
+            const auto at = part == 0 ? s.handleOf (0) : part == 1 ? label.getBottomLeft().translated (3.0f, -4.0f) : label.getBottomRight().translated (-3.0f, -4.0f);
+            const float other = d1.getValue(), by = 60.0f * st::feel::wheelStep * (mods != 0 ? st::feel::wheelFine : 1.0f);
+            turn (at, 60, -0.25f, mods);
+            test::check (near (d0.getValue(), 0.9f - by, 0.004f) && near (d1.getValue(), other, 0.0001f), "60 notches over " + juce::String (part == 0 ? "the mic" : "an end of its label") + (mods != 0 ? " with Shift" : "") + ": " + juce::String (0.9f - d0.getValue()) + " of " + juce::String (by));
+        }
+    const float was = d0.getValue(), other = d1.getValue();
+    turn (s.handleOf (1), 1, -0.25f);
+    test::check (near (d0.getValue(), was, 0.0001f) && d1.getValue() < other, "over the other mic, at once: that one");
+    window.removeChildComponent (w.editor.get());
 });
 
 static test::Suite distances ("mic view: distance, reset, menu", []
