@@ -11,7 +11,7 @@ namespace
 void BlendSlider::paint (juce::Graphics& g)
 {
     const auto& t = st::Theme::get();
-    const bool active = (isMouseOver() || dragging) && isEnabled();
+    const bool active = (isMouseOver() || isDragging()) && isEnabled();
     const auto line = thread();
     const auto words = getLocalBounds().toFloat().reduced (inset, 0.0f).withHeight (18.0f);
     g.setFont (st::fonts::semibold (12.5f));

@@ -402,36 +402,30 @@ void MicStage::mouseDown (const juce::MouseEvent& e)
     held = m;
     heldDistance = e.mods.isAltDown();
     moving = false;
-    start = last = e.position;
-    target = mics[(size_t) m].place;
-    targetDistance = param (m, "dist").getValue();
+    st::WheelTurn::endAny();
+    start = mics[(size_t) m].place;
+    trail.begin (e);
+    if (auto& p = param (m, "dist"); heldDistance) distance.begin (*this, e, p.getValue(), st::feel::pixelsFor (p));
 }
 
 void MicStage::mouseDrag (const juce::MouseEvent& e)
 {
     if (held < 0) return;
+    const auto way = trail.move (e);
     if (! moving)
     {
-        if (e.position.getDistanceFrom (start) < 1.5f) return;                     // a click is not a move
+        if (e.getDistanceFromDragStart() < 2) return;                              // a click is not a move
         moving = true;
         if (heldDistance) beginMove ({ "dist" }); else beginMove ({ "x", "y" });
     }
-    const auto d = (e.position - last) * (e.mods.isShiftDown() ? 1.0f / 6.0f : 1.0f);
-    last = e.position;
-    if (heldDistance)
-    {
-        targetDistance = juce::jlimit (0.0f, 1.0f, targetDistance - d.y / 170.0f);
-        param (held, "dist").setValueNotifyingHost (targetDistance);
-        return;
-    }
-    target += d;
-    const auto to = GuitarPicture::toGuitar (keepInside (target));
+    if (heldDistance) { param (held, "dist").setValueNotifyingHost (distance.move (e)); return; }
+    const auto to = GuitarPicture::toGuitar (keepInside (start + way));
     auto set = [this] (const char* suffix, float v) { auto& p = param (held, suffix); p.setValueNotifyingHost (p.convertTo0to1 (v)); };
     set ("x", to.x);
     set ("y", to.y);
 }
 
-void MicStage::mouseUp (const juce::MouseEvent&)
+void MicStage::mouseUp (const juce::MouseEvent& e)
 {
     if (held < 0) return;
     const int m = held;
@@ -443,6 +437,7 @@ void MicStage::mouseUp (const juce::MouseEvent&)
         nameStep (juce::String (micTitle (m)) + " Mic  " + placeText (m));
     }
     else if (heldDistance) resetPlace (m);                                          // Alt-click resets, like everywhere
+    distance.end (e);
 }
 
 void MicStage::mouseDoubleClick (const juce::MouseEvent& e)
@@ -454,17 +449,8 @@ void MicStage::mouseDoubleClick (const juce::MouseEvent& e)
 void MicStage::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
     const int m = micAt (e.position);
-    if (m < 0 || held >= 0 || std::abs (w.deltaX) > std::abs (w.deltaY) || juce::exactlyEqual (w.deltaY, 0.0f)) { juce::Component::mouseWheelMove (e, w); return; }
-    // one turn of the wheel is one step back
-    const auto now = juce::Time::getMillisecondCounter();
-    if (now - lastWheel > 500 || gesture.empty() || gesture.front() != &param (m, "dist")) proc.undoManager.beginNewTransaction();
-    lastWheel = now;
-    auto& p = param (m, "dist");
-    gesture = { &p };
-    p.beginChangeGesture();
-    p.setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, p.getValue() + w.deltaY * (e.mods.isShiftDown() ? 0.05f : 0.2f) * (w.isReversed ? -1.0f : 1.0f)));
-    p.endChangeGesture();
-    nameStep (juce::String (micTitle (m)) + " Mic  " + placeText (m));
+    if (m < 0 || held >= 0) { juce::Component::mouseWheelMove (e, w); return; }
+    if (wheelTurn.turn (param (m, "dist"), &proc.undoManager, e, w)) nameStep (juce::String (micTitle (m)) + " Mic  " + placeText (m));
 }
 
 void MicStage::beginMove (std::initializer_list<const char*> suffixes)

@@ -175,21 +175,21 @@ private:
     Drag drag = Drag::none;
     int hover = -1, dragged = -1, pendingToggle = -1;
     bool hoverRange = false, axisFree = true, axisX = true, axisY = true, dragSplitsStep = true;
-    juce::Point<float> pressed, lastDrag;
-    float movedX = 0.0f, movedDb = 0.0f;
+    juce::Point<float> pressed;
+    st::PointerTrail trail;
     BandParams start;
     juce::RangedAudioParameter* held[3] {};
     void hold (int band, std::initializer_list<const char*> suffixes);
     void letGo();
     void setHeld (int band, const char* suffix, float plain);
-    void beginBandDrag (int band, juce::Point<float>, bool newStep);
-    void dragBand (const juce::MouseEvent&);
+    void beginBandDrag (int band, bool newStep);
+    void dragBand (const juce::MouseEvent&, juce::Point<float> way);
     float scaleOfGains() const noexcept { return juce::jmax (0.1f, settings.eq.scale); }
     void say (const juce::String&, juce::Point<float>);
 
-    int wheelBand = -1;
-    double wheelLeft = 0.0;
-    void endWheel();
+    st::WheelTurn wheelTurn;
+    int wheelBand = -1;                                  // what the wheel turned: for a moment its values are told, and it stays the
+    double wheelLeft = 0.0;                              // one until the pointer moves, also when its handle moves away
 
     juce::String hintText;
     juce::Point<float> hintAt;

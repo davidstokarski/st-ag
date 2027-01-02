@@ -66,6 +66,30 @@ test::Shot full      ("eq_4C_all_used", eightBands, [] (StAgEditor& e)
         if (clicks == 2) d.mouseDoubleClick (m);
     }
 }, 1.0f, 30);
+/** A band that has just become dynamic, with its threshold in the hand. */
+void freshDynamics (StAgProcessor& p)
+{
+    test::designState (p);
+    test::setBand (p, 3, "dyn_range", eqbands::newRangeDb);
+    test::setBand (p, 3, "dyn_auto", 0.0f);
+}
+void holdThreshold (StAgEditor& e)
+{
+    std::function<EqThreshold* (juce::Component&)> find = [&] (juce::Component& c) -> EqThreshold*
+    {
+        if (auto* t = dynamic_cast<EqThreshold*> (&c)) return t;
+        for (auto* k : c.getChildren()) if (auto* t = find (*k)) return t;
+        return nullptr;
+    };
+    if (auto* t = find (e))
+    {
+        const auto down = st::testing::mouseEvent (*t, t->getLocalBounds().toFloat().getCentre());
+        t->mouseDown (down);
+        t->mouseDrag (down.withNewPosition (down.position.translated (0.0f, 8.0f)));
+    }
+}
+test::Shot range      ("eq_5A_range_small", freshDynamics, holdThreshold);
+test::Shot rangeSmall ("eq_5B_range_small_75", freshDynamics, holdThreshold, 0.75f);
 test::Shot cardNoise    ("eq_3A_denoise",  [] (StAgProcessor& p) { otherCard (p, ModuleId::deNoise); });
 test::Shot cardSqueak   ("eq_3B_squeak",   [] (StAgProcessor& p) { otherCard (p, ModuleId::squeak); });
 test::Shot cardBody     ("eq_3C_body",     [] (StAgProcessor& p) { otherCard (p, ModuleId::body); });
@@ -197,7 +221,7 @@ static test::Suite adding ("eq view: add, drag, select, delete, split with undo"
     w.undo();
     check (near (w.band (0).freq, was.freq, 0.5f) && near (w.band (0).gain, was.gain, 0.01f), "one drag is one undo step");
     drag (d, d.handle (0), d.handle (0) + juce::Point<float> (0.0f, d.yForDb (2.0f) - d.yForDb (0.0f)), juce::ModifierKeys::shiftModifier);
-    check (near (w.band (0).gain, was.gain + 0.3f, 0.05f), "Shift drags finely: " + juce::String (w.band (0).gain - was.gain));
+    check (near (w.band (0).gain, was.gain + 0.4f, 0.03f), "Shift drags finely: " + juce::String (w.band (0).gain - was.gain));
     w.undo();
     drag (d, d.handle (0), d.handle (0) + juce::Point<float> (60.0f, -14.0f), juce::ModifierKeys::altModifier);
     check (! near (w.band (0).freq, was.freq, 1.0f) && near (w.band (0).gain, was.gain, 0.01f), "Alt holds to the axis it starts on");
@@ -213,7 +237,7 @@ static test::Suite adding ("eq view: add, drag, select, delete, split with undo"
     check (near (w.band (0).gain, 0.0f, 0.001f), "Cmd-click resets the gain");
     w.undo();
     const float q = w.band (0).q;
-    d.mouseWheelMove (event (d, d.handle (0), d.handle (0)), juce::MouseWheelDetails { 0.0f, 0.2f, false, false, false });
+    for (int i = 0; i < 6; ++i) d.mouseWheelMove (event (d, d.handle (0), d.handle (0)), juce::MouseWheelDetails { 0.0f, 0.2f, false, false, false });
     w.frames (40);
     check (w.band (0).q > q * 1.1f, "the wheel sets Q");
     w.undo();
@@ -277,6 +301,126 @@ static test::Suite adding ("eq view: add, drag, select, delete, split with undo"
     doubleClick (d, { d.xForHz (500.0f), d.yForDb (-9.0f) });
     w.frames (2);
     check (eqbands::count (w.p) == 8 && d.getHint().contains ("eight"), "a ninth band isn't added, and it says why");
+});
+
+//==============================================================================
+/** The family's speeds (st::feel), the range a dynamic band begins with, and the click that inverts a gain. */
+static test::Suite feel ("eq view: speeds, dynamics, inverting", []
+{
+    constexpr int shift = juce::ModifierKeys::shiftModifier, command = juce::ModifierKeys::commandModifier, alt = juce::ModifierKeys::altModifier;
+    Window w (emptyEq);
+    auto& d = w.display();
+    eqbands::add (w.p, w.view(), { Shape::bell, 1000.0f, 4.0f, 1.0f, 1 });
+    w.settle();
+    auto wheel = [] (juce::Component& c, juce::Point<float> at, float x, float y, int mods = 0, bool inertial = false)
+    {
+        c.mouseWheelMove (event (c, at, at, mods), juce::MouseWheelDetails { x, y, false, inertial, inertial });
+    };
+    auto middle = [] (juce::Component& c) { return c.getLocalBounds().toFloat().getCentre(); };
+    auto fresh = [&] { w.p.apvts.copyState(); w.p.undoManager.clearUndoHistory(); };
+    auto steps = [&] { w.p.apvts.copyState(); return w.p.undoManager.getUndoDescriptions().size(); };
+
+    // Shift + Cmd inverts
+    fresh();
+    click (d, d.handle (0), shift | command);
+    check (near (w.band (0).gain, -4.0f, 0.001f) && steps() == 1, "Shift-Cmd-click inverts the gain in one step: " + juce::String (w.band (0).gain));
+    w.undo();
+    check (near (w.band (0).gain, 4.0f, 0.001f), "and one undo brings it back");
+    d.mouseMove (event (d, d.handle (0), d.handle (0)));
+    check (d.getTooltip().contains ("inverts"), "the tooltip tells: " + d.getTooltip());
+
+    // the wheel over a dot
+    fresh();
+    for (int i = 0; i < 10; ++i) wheel (d, d.handle (0), 0.0f, 0.25f, command);
+    wheel (d, d.handle (0), 0.0f, 0.3f, command, true);
+    check (near (w.band (0).gain, 6.0f, 0.01f) && steps() == 1, "Cmd and ten notches: 2 dB, nothing after the fingers have left, one step: " + juce::String (w.band (0).gain));
+    w.undo();
+    wheel (d, d.handle (0), 0.25f, 0.0f, command | shift);
+    check (near (w.band (0).gain, 4.05f, 0.005f), "with Shift 0.05 dB, also when a Mac turns the wheel sideways");
+    w.undo();
+
+    // dynamics begin small
+    auto& manual = w.tile().getManual();
+    manual.getBand()->dynamics.onClick();
+    w.settle();
+    check (near (w.band (0).dynRange, -1.0f, 0.001f) && w.band (0).isDynamic(), "a band that becomes dynamic begins with 1 dB: " + juce::String (w.band (0).dynRange));
+    const auto marker = d.rangeMarker();
+    check (marker.getDistanceFrom (d.handle (0)) > 16.0f && d.bandAt (marker) < 0, "its marker lies clear of the handle: " + juce::String (marker.getDistanceFrom (d.handle (0))) + " px");
+    fresh();
+    drag (d, marker, marker + juce::Point<float> (0.0f, d.yForDb (-2.0f) - d.yForDb (0.0f)));
+    check (near (w.band (0).dynRange, -3.0f, 0.02f) && near (w.band (0).gain, 4.0f, 0.001f) && steps() == 1, "and can be pulled: " + juce::String (w.band (0).dynRange));
+    w.undo();
+    drag (d, marker, marker + juce::Point<float> (0.0f, d.yForDb (-2.0f) - d.yForDb (0.0f)), shift);
+    check (near (w.band (0).dynRange, -1.4f, 0.02f), "Shift is a fifth: " + juce::String (w.band (0).dynRange));
+    wheel (d, d.handle (0), 0.0f, 0.25f, alt);
+    check (near (w.band (0).dynRange, -1.2f, 0.02f), "Alt and a notch: 0.2 dB of range");
+    manual.getBand()->clear.onClick();
+    manual.getBand()->spectral.onClick();
+    check (near (w.band (0).dynRange, -1.0f, 0.001f) && w.band (0).isSpectral(), "a spectral one, too");
+
+    // the ring of the gain dial belongs to the shell's knob
+    auto& dial = manual.getBand()->gain;
+    fresh();
+    wheel (dial, { middle (dial).x, middle (dial).y - 29.0f }, 0.0f, 0.25f);
+    check (near (w.band (0).dynRange, -0.8f, 0.01f) && near (w.band (0).gain, 4.0f, 0.001f), "a notch over the ring: 0.2 dB of range: " + juce::String (w.band (0).dynRange));
+    wheel (dial, middle (dial), 0.0f, 0.25f);
+    check (near (w.band (0).gain, 4.2f, 0.01f), "over the face: 0.2 dB of gain");
+
+    // the threshold: slow, from where it found its place by itself
+    auto& threshold = manual.getBand()->threshold;
+    test::setBand (w.p, 0, "dyn_auto", 0.0f);
+    test::setBand (w.p, 0, "dyn_thresh", -30.0f);
+    w.settle();
+    fresh();
+    drag (threshold, middle (threshold), middle (threshold) + juce::Point<float> (0.0f, 50.0f));
+    check (near (w.band (0).threshold, -36.25f, 0.02f) && steps() == 1, "the threshold: 640 px for its 80 dB: " + juce::String (w.band (0).threshold));
+    w.undo();
+    test::setBand (w.p, 0, "dyn_auto", 1.0f);
+    w.play (60);
+    const float found = w.p.getEngine().eq.thresholdDb (0);
+    fresh();
+    for (int i = 0; i < 2; ++i) wheel (threshold, middle (threshold), 0.0f, 0.25f);
+    w.frames (1);
+    check (! w.band (0).dynAuto && near (w.band (0).threshold, juce::jlimit (-80.0f, 0.0f, found) + 0.4f, 0.6f) && steps() == 1,
+           "the wheel takes it by hand from " + juce::String (found) + " dB: " + juce::String (w.band (0).threshold));
+    check (threshold.valueInHand() == withMinus (juce::String (w.band (0).threshold, 1)), "and its value is told: " + threshold.valueInHand());
+    w.undo();
+    check (w.band (0).dynAuto, "one undo and it finds its place by itself again");
+    w.settle();
+    check (threshold.valueInHand().isEmpty(), "the value leaves again");
+
+    // numbers and scale
+    auto& hz = manual.getBand()->frequency;
+    test::setBand (w.p, 0, "freq", 1000.0f);
+    w.frames (2);
+    drag (hz, middle (hz), middle (hz) + juce::Point<float> (0.0f, -60.0f));
+    check (near (w.band (0).freq, 1414.2f, 6.0f), "the frequency as a number: an octave is 120 px: " + juce::String (w.band (0).freq));
+    auto& scale = manual.getBand()->scale;
+    test::setBand (w.p, 0, "freq", 1000.0f);
+    w.frames (2);
+    const juce::Point<float> on (scale.xForHz (1000.0f), 24.0f);
+    drag (scale, on, { scale.xForHz (2000.0f), 24.0f });
+    check (near (w.band (0).freq, 2000.0f, 12.0f), "on the scale the band stays under the pointer: " + juce::String (w.band (0).freq));
+    test::setBand (w.p, 0, "freq", 1000.0f);
+    w.frames (2);
+    drag (scale, on, { scale.xForHz (2000.0f), 24.0f }, shift);
+    check (near (w.band (0).freq, 1148.7f, 6.0f), "with Shift a fifth of the way: " + juce::String (w.band (0).freq));
+    const float q = w.band (0).q;
+    const juce::Point<float> grip (scale.gripX (1), 8.8f);
+    fresh();
+    scale.mouseMove (event (scale, grip, grip));
+    for (int i = 0; i < 20; ++i) wheel (scale, grip, 0.0f, 0.25f);
+    check (w.band (0).q > q * 1.3f && near (w.band (0).freq, 1148.7f, 6.0f) && steps() == 1, "the wheel over a grip stays with Q when the grip moves away: " + juce::String (w.band (0).q));
+
+    // a cut: a notch is a slope, there is no gain to invert
+    test::setBand (w.p, 0, "shape", (float) Shape::lowCut);
+    test::setBand (w.p, 0, "slope", 1.0f);
+    w.settle();
+    for (int i = 0; i < 2; ++i) wheel (d, d.handle (0), 0.0f, 0.25f);
+    check (w.band (0).slope == 3, "over a cut a notch is the next slope: " + juce::String (w.band (0).slope));
+    fresh();
+    click (d, d.handle (0), shift | command);
+    check (steps() == 0, "nothing to invert at a cut");
 });
 
 //==============================================================================

@@ -467,12 +467,7 @@ void TunerView::mouseUp (const juce::MouseEvent& e)
     st::showMenu (menu(), this);
 }
 
-void TunerView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
-{
-    if (std::abs (w.deltaX) > std::abs (w.deltaY) || juce::exactlyEqual (w.deltaY, 0.0f)) { juce::Component::mouseWheelMove (e, w); return; }
-    const float step = (e.mods.isShiftDown() ? 0.1f : 0.5f) * (w.deltaY * (w.isReversed ? -1.0f : 1.0f) > 0.0f ? 1.0f : -1.0f);
-    setNormalisedAsGesture (param.convertTo0to1 (juce::jlimit (limits::refPitchMin, limits::refPitchMax, param.convertFrom0to1 (normValue) + step)));
-}
+void TunerView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) { turnWheel (param, e, w); }
 
 //==============================================================================
 TopStrip::TopStrip (StAgProcessor& p, ViewState& v)

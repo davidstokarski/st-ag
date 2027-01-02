@@ -18,6 +18,9 @@ struct EqStep
 /** What can be done with the bands of the manual EQ, for the display, the tile and their menus alike. Every action is one undo step. */
 namespace eqbands
 {
+    /** The range (dB) a band begins with when it becomes dynamic: small, to be pulled further. */
+    constexpr float newRangeDb = -1.0f;
+
     struct New { Shape shape = Shape::bell; float hz = 1000.0f, gain = 0.0f, q = 1.0f; int slope = 1; };
 
     int count (const StAgProcessor&);
@@ -39,6 +42,8 @@ namespace eqbands
     bool split (StAgProcessor&, ViewState&, int band, bool midSide);
     bool canSplit (const StAgProcessor&, int band);
     void toggle (StAgProcessor&, int band);
+    /** Turns a boost into the same cut and back. Nothing for shapes without a gain. */
+    void invertGain (StAgProcessor&, int band);
     /** Selects a band and shows it. */
     void show (ViewState&, int band);
 

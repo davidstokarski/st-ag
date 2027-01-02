@@ -14,6 +14,7 @@ The microphones are called by type and number only (`micName`).
   and the active tab / the chosen mic. `Theme::danger` only for clipping. No hard-coded colours or fonts, no text in capitals.
 - Sentence-case labels, few of them. Nothing pops: things ease with the frame's `dt`. Repaint only what changed. A frame of the
   whole window stays under 10 ms at 2x.
+- Speeds of drags and the wheel come from the shell's `Gestures.h`, none of our own. Handles in the displays stay under the pointer.
 - Gestures of the family on every control: drag, Shift = fine, double-click types a value, Cmd-click (Ctrl on Windows) or
   Alt-click resets, wheel nudges, right-click menu (`DragControl`, `st::Knob` have them). Every control has a tooltip.
 - Audio thread: no allocation, locks, logging, files. Chunks of at most `kMaxChunk` (64) samples, always two channels. Anything

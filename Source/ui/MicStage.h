@@ -94,9 +94,10 @@ private:
     // gestures
     int held = -1, over = -1;
     bool heldDistance = false, moving = false;
-    juce::Point<float> start, last, target;                 // target: where the drag wants the handle, without the limits
-    float targetDistance = 0.0f;
-    juce::uint32 lastWheel = 0;
+    juce::Point<float> start;                               // the handle when the drag began
+    st::PointerTrail trail;
+    st::ValueDrag distance;
+    st::WheelTurn wheelTurn;
     st::ValueEntry entry;
 
     bool readSettings();

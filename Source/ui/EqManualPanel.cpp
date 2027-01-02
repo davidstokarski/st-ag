@@ -68,7 +68,7 @@ void EqManualPanel::resized()
     b.scale.setBounds (9, 36, 353, 32);
     b.gain.setBounds (around (50.0f, 114.0f, 80, 80));
     b.slope.setBounds (b.gain.getBounds());
-    b.automatic.setBounds (around (115.0f, 88.7f, 18, 16));
+    b.automatic.setBounds (around (115.0f, 88.7f, 30, 16));
     b.threshold.setBounds (around (115.0f, 131.0f, 18, 65));
     b.attack.setBounds (around (151.0f, 100.5f, 40, 40));
     b.release.setBounds (around (199.0f, 100.5f, 40, 40));
@@ -109,7 +109,7 @@ void EqManualPanel::rebuild (int b)
             // without a range there is nothing to switch on yet: give it one
             const auto now = p.readBand (b);
             const EqStep step (p, now.isDynamic() ? "Dynamics off" : "Dynamics on");
-            if (! now.isDynamic() && std::abs (now.dynRange) <= 0.05f) setParam (p, b, "dyn_range", -6.0f);
+            if (! now.isDynamic() && std::abs (now.dynRange) <= 0.05f) setParam (p, b, "dyn_range", eqbands::newRangeDb);
             setParam (p, b, "dyn_on", now.isDynamic() ? 0.0f : 1.0f);
         };
         c.spectral.onClick = [&p, b]
@@ -118,7 +118,7 @@ void EqManualPanel::rebuild (int b)
             const EqStep step (p, now.isSpectral() ? "Spectral off" : "Make spectral");
             if (! now.isSpectral())
             {
-                if (std::abs (now.dynRange) <= 0.05f) setParam (p, b, "dyn_range", -6.0f);
+                if (std::abs (now.dynRange) <= 0.05f) setParam (p, b, "dyn_range", eqbands::newRangeDb);
                 setParam (p, b, "dyn_on", 1.0f);
             }
             setParam (p, b, "dyn_spectral", now.isSpectral() ? 0.0f : 1.0f);
@@ -212,9 +212,9 @@ void EqManualPanel::tick (double dt)
     if (band == nullptr) return;
     update (dt);
     const auto& eq = proc.getEngine().eq;
-    band->scale.tick (dt);
     band->gain.tick (eq.dynamicDb (band->index));
     if (band->threshold.isVisible()) band->threshold.tick (eq.detectorDb (band->index), eq.thresholdDb (band->index), dt);
+    band->automatic.tell (band->threshold.valueInHand());
     // another editor of this instance may have taken the listening away
     if (soloLatched && proc.getEngine().eq.soloBand.load() != band->index) soloLatched = false;
 }

@@ -135,7 +135,7 @@ static test::Suite dragging ("mic view: dragging a mic", []
     test::check (w.stage().handleOf (0).getDistanceFrom (h) < 1.0f, "and the handle with it");
 
     w.drag (0, { 46.2f, 0.0f }, Keys::shiftModifier);
-    test::check (near (w.mic (0, "x"), x0 + 0.1f / 6.0f), "Shift is fine");
+    test::check (near (w.mic (0, "x"), x0 + 0.1f * st::feel::fine), "Shift is fine");
     w.undo();
 
     // the body mic goes to the neck and the strings mic to the bridge

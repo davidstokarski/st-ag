@@ -7,7 +7,6 @@ namespace
 {
     juce::Colour bright (juce::Colour c, float white) { return c.interpolatedWith (juce::Colours::white, white); }
     juce::Colour purple (float white = 0.18f) { return bright (style::liveColour(), white); }
-    float wheelOf (const juce::MouseWheelDetails& w) { return (std::abs (w.deltaY) > std::abs (w.deltaX) ? w.deltaY : -w.deltaX) * (w.isReversed ? -1.0f : 1.0f); }
 
     /** Signed, with one decimal, and plain zero: "+3.4", "−5.0", "0.0". */
     juce::String signedValue (float v)
@@ -242,7 +241,7 @@ void EqStepper::step (int by)
 void EqNumber::paint (juce::Graphics& g)
 {
     if (isTyping()) return;
-    const bool active = isMouseOver() || dragging;
+    const bool active = isMouseOver() || isDragging();
     g.setFont (st::fonts::semibold (12.2f));
     g.setColour (active ? bright (colour, 0.5f) : colour);
     g.drawText (valueText(), getLocalBounds().toFloat().withTrimmedLeft (4.6f), juce::Justification::centredLeft, false);
@@ -264,8 +263,6 @@ EqScale::EqScale (StAgProcessor& p, int band)
     qAttachment.sendInitialUpdate();
     setTooltip (" ");
 }
-
-EqScale::~EqScale() { end (wheel); }
 
 juce::String EqScale::getTooltip()
 {
@@ -356,26 +353,17 @@ void EqScale::paint (juce::Graphics& g)
     }
 }
 
-void EqScale::begin (Zone z)
+void EqScale::endDrag()
 {
-    if (z == Zone::ruler) { beginEdit(); position = normValue; }
-    else if (z != Zone::none) qAttachment.beginGesture();
-}
-
-void EqScale::end (Zone z)
-{
-    if (z == Zone::ruler) endEdit();
-    else if (z != Zone::none) { qAttachment.endGesture(); nameUndoStep (qParam); }
-}
-
-void EqScale::tick (double dt)
-{
-    if (wheel != Zone::none && (wheelLeft -= dt) <= 0.0) end (std::exchange (wheel, Zone::none));
+    const auto was = std::exchange (drag, Zone::none);
+    if (was == Zone::ruler) endEdit();
+    else if (was != Zone::none) st::gesture::end (qParam, qAttachment, undo);
 }
 
 void EqScale::mouseMove (const juce::MouseEvent& e)
 {
     const auto z = zoneAt (e.position);
+    wheelOver = z;
     if (z == over) return;
     over = z;
     setMouseCursor (z == Zone::none ? juce::MouseCursor::NormalCursor : z == Zone::ruler ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::LeftRightResizeCursor);
@@ -385,7 +373,6 @@ void EqScale::mouseMove (const juce::MouseEvent& e)
 void EqScale::mouseDown (const juce::MouseEvent& e)
 {
     const auto z = zoneAt (e.position);
-    end (std::exchange (wheel, Zone::none));
     if (z == Zone::none) return;
     if (e.mods.isPopupMenu())
     {
@@ -400,40 +387,42 @@ void EqScale::mouseDown (const juce::MouseEvent& e)
         return;
     }
     drag = z;
-    last = e.position;
-    begin (z);
+    exactQ = q;
+    if (z == Zone::ruler) beginEdit();
+    else
+    {
+        st::WheelTurn::endAny();
+        st::ValueEntry::closeAny (this);
+        st::gesture::begin (qAttachment, undo);
+    }
+    hand.begin (*this, e, normValue, rulerWidth, st::ValueDrag::Axis::horizontal, false);       // the band stays under the pointer
     repaint();
 }
 
 void EqScale::mouseDrag (const juce::MouseEvent& e)
 {
     if (drag == Zone::none) return;
-    const float dx = (e.position.x - last.x) * (e.mods.isShiftDown() ? 0.2f : 1.0f);
-    last = e.position;
-    if (drag == Zone::ruler)
-    {
-        position = juce::jlimit (0.0f, 1.0f, position + dx / rulerWidth);
-        setNormalisedDuringEdit (position);
-        return;
-    }
+    const float to = hand.move (e), dx = hand.getLastStep() * rulerWidth;
+    if (drag == Zone::ruler) { setNormalisedDuringEdit (to); return; }
     // the grip stays under the mouse; very narrow bands move a little slower, so that they stay easy to set
-    const float half = st::FrequencyScale::halfWidthOctaves (q), wide = half * rulerWidth / std::log2 (1000.0f);
+    const float half = st::FrequencyScale::halfWidthOctaves (exactQ), wide = half * rulerWidth / std::log2 (1000.0f);
     const float outward = drag == Zone::low ? -dx : dx;
-    const float to = st::FrequencyScale::qForHalfWidth (half * std::exp (outward / juce::jmax (14.0f, wide)));
-    qAttachment.setValueAsPartOfGesture (qParam.getNormalisableRange().getRange().clipValue (to));
+    exactQ = qParam.getNormalisableRange().getRange().clipValue (st::FrequencyScale::qForHalfWidth (half * std::exp (outward / juce::jmax (14.0f, wide))));
+    qAttachment.setValueAsPartOfGesture (exactQ);
 }
 
-void EqScale::mouseUp (const juce::MouseEvent&)
+void EqScale::mouseUp (const juce::MouseEvent& e)
 {
-    end (std::exchange (drag, Zone::none));
+    endDrag();
     repaint();
+    hand.end (e);
 }
 
 void EqScale::mouseDoubleClick (const juce::MouseEvent& e)
 {
     if (e.mods.isAnyModifierKeyDown()) return;
     const auto z = zoneAt (e.position);
-    end (std::exchange (drag, Zone::none));
+    endDrag();
     const auto area = juce::Rectangle<int> (76, 20).withCentre ({ juce::jlimit (42, getWidth() - 42, juce::roundToInt (xForHz (param.convertFrom0to1 (normValue)))), 15 });
     if (z == Zone::ruler) openValueEntry (area);
     else if (z != Zone::none)
@@ -446,13 +435,8 @@ void EqScale::mouseDoubleClick (const juce::MouseEvent& e)
 
 void EqScale::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    const auto z = zoneAt (e.position);
-    const float turn = wheelOf (w) * (e.mods.isShiftDown() ? 0.25f : 1.0f);
-    if (z == Zone::none || drag != Zone::none || juce::exactlyEqual (turn, 0.0f)) return;
-    if (wheel == Zone::none || (wheel == Zone::ruler) != (z == Zone::ruler)) { end (wheel); wheel = z; begin (z); }
-    wheelLeft = 0.4;
-    if (z == Zone::ruler) { position = juce::jlimit (0.0f, 1.0f, position + turn * 0.05f); setNormalisedDuringEdit (position); }
-    else qAttachment.setValueAsPartOfGesture (qParam.getNormalisableRange().getRange().clipValue (q * std::exp2 (turn * 1.5f)));
+    if (wheelOver == Zone::none) wheelOver = zoneAt (e.position);
+    if (wheelOver != Zone::none && drag == Zone::none) turnWheel (wheelOver == Zone::ruler ? param : qParam, e, w);
 }
 
 //==============================================================================
@@ -546,8 +530,9 @@ bool EqGainDial::onRing (juce::Point<float> p) const
 
 juce::String EqGainDial::getTooltip()
 {
-    if (isRimActive()) return "Dynamic range: how far the level of the guitar moves this band. Drag the ring: down = quieter when loud, up = louder when loud. Cmd-click clears it";
-    return "Gain of the band. Drag, double-click types it, Cmd-click resets it. The ring around it makes the band dynamic";
+    const juce::String cmd (st::platform::kCmdKey);
+    if (isRimActive()) return "Dynamic range: how far the level of the guitar moves this band. Drag the ring (Shift = fine): down = quieter when loud, up = louder when loud. " + cmd + "-click clears it";
+    return "Gain of the band. Drag (Shift = fine), double-click types it, " + cmd + "-click resets it. The ring around it makes the band dynamic";
 }
 
 void EqGainDial::tick (float dynamicDb)
@@ -649,15 +634,6 @@ void EqGainDial::mouseDoubleClick (const juce::MouseEvent& e)
     else EqDial::mouseDoubleClick (e);
 }
 
-void EqGainDial::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
-{
-    if (! onRing (e.position)) { st::Knob::mouseWheelMove (e, w); return; }
-    const float turn = wheelOf (w);
-    if (juce::exactlyEqual (turn, 0.0f)) return;
-    if (undo != nullptr) undo->beginNewTransaction ("Dynamic range");
-    setRange (range.convertFrom0to1 (range.getValue()) + (turn > 0.0f ? 1.0f : -1.0f) * juce::jmin (2.0f, 0.4f + std::abs (turn) * 2.0f) * (e.mods.isShiftDown() ? 0.2f : 1.0f));
-}
-
 //==============================================================================
 EqSlopeDial::EqSlopeDial (StAgProcessor& p, int band)
     : EqDial (p, ids::band (band, "slope"), "Slope", "How steep the filter is. Drag or use the wheel", gainFace) {}
@@ -698,7 +674,7 @@ void EqSlopeDial::paint (juce::Graphics& g)
 EqThreshold::EqThreshold (StAgProcessor& p, int b) : ParameterControl (p.param (ids::band (b, "dyn_thresh")), &p.undoManager), proc (p), band (b)
 {
     setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
-    setTooltip ("Threshold: above it the dynamics of the band set in. Drag it by hand, double-click or A lets it find its own level");
+    setTooltip ("Threshold: above it the dynamics of the band set in. Drag it or use the wheel (Shift = fine), double-click or A lets it find its own level");
     automatic = isOn (proc, ids::band (band, "dyn_auto"));
     shown = param.convertFrom0to1 (normValue);
     StillImage::keepLive (*this);
@@ -710,7 +686,8 @@ void EqThreshold::tick (float levelDb, float thresholdDb, double dt)
     const bool was = automatic;
     automatic = isOn (proc, ids::band (band, "dyn_auto"));
     const float wanted = automatic ? juce::jlimit (-80.0f, 0.0f, thresholdDb) : param.convertFrom0to1 (normValue);
-    shown += dragging ? wanted - shown : (wanted - shown) * (1.0f - std::exp (-16.0f * (float) dt));
+    wheelLeft = juce::jmax (0.0, wheelLeft - dt);
+    shown += gestureActive ? wanted - shown : (wanted - shown) * (1.0f - std::exp (-16.0f * (float) dt));
     // against what is on the screen, not against the last frame: many small steps add up
     if (was == automatic && std::abs (yFor (level) - drawnLevel) < 0.01f && std::abs (yFor (shown) - drawnMark) < 0.01f) return;
     drawnLevel = yFor (level);
@@ -721,7 +698,7 @@ void EqThreshold::tick (float levelDb, float thresholdDb, double dt)
 void EqThreshold::paint (juce::Graphics& g)
 {
     const auto& t = st::Theme::get();
-    const bool hot = isMouseOver() || dragging;
+    const bool hot = isMouseOver() || drag.isActive();
     const float x = (float) getWidth() * 0.5f;
     const auto track = juce::Rectangle<float> (5.4f, (float) getHeight() - 4.0f).withCentre ({ x, (float) getHeight() * 0.5f });
     g.setColour (juce::Colour (0xff050507).withAlpha (0.85f * (0.5f + 0.5f * shade)));
@@ -756,54 +733,61 @@ void EqThreshold::mouseDown (const juce::MouseEvent& e)
         setAutomatic (true);
         return;
     }
-    dragging = true;
-    held = shown;
-    lastY = e.position.y;
+    drag.begin (*this, e, param.convertTo0to1 (shown), st::feel::pixelsFor (param));
 }
 
 void EqThreshold::mouseDrag (const juce::MouseEvent& e)
 {
-    if (! dragging) return;
+    if (! drag.isActive()) return;
+    const float to = drag.move (e);
+    if (juce::exactlyEqual (drag.getLastStep(), 0.0f)) return;
     if (! gestureActive)
     {
-        if (std::abs (e.position.y - lastY) < 1.0f) return;
         beginEdit();                                     // from where it is, also when it had found that place by itself
         setAutomatic (false);
     }
-    held = juce::jlimit (-80.0f, 0.0f, held - (e.position.y - lastY) * 80.0f / ((float) getHeight() - 8.0f) * (e.mods.isShiftDown() ? 0.2f : 1.0f));
-    lastY = e.position.y;
-    setNormalisedDuringEdit (param.convertTo0to1 (held));
-    shown = held;
+    setNormalisedDuringEdit (to);
+    shown = param.convertFrom0to1 (to);
     repaint();
 }
 
-void EqThreshold::mouseUp (const juce::MouseEvent&)
+void EqThreshold::mouseUp (const juce::MouseEvent& e)
 {
-    if (! dragging) return;
-    dragging = false;
-    if (gestureActive) endEdit();
+    if (! drag.isActive()) return;
+    endEdit();
     repaint();
+    drag.end (e);
+}
+
+juce::String EqThreshold::valueInHand() const
+{
+    return gestureActive || wheelLeft > 0.0 ? withMinus (juce::String (param.convertFrom0to1 (param.getValue()), 1)) : juce::String();
 }
 
 void EqThreshold::mouseDoubleClick (const juce::MouseEvent& e)
 {
     if (e.mods.isAnyModifierKeyDown()) return;
-    dragging = false;
-    if (gestureActive) endEdit();
+    endEdit();
     const EqStep step (proc, "Auto threshold");
     setAutomatic (true);
 }
 
 void EqThreshold::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    const float turn = wheelOf (w);
-    if (dragging || juce::exactlyEqual (turn, 0.0f)) return;
-    const float to = juce::jlimit (-80.0f, 0.0f, shown + turn * (e.mods.isShiftDown() ? 3.0f : 14.0f));
-    beginEdit();
-    setAutomatic (false);
-    setNormalisedDuringEdit (param.convertTo0to1 (to));
-    endEdit();
-    shown = to;
+    const float steps = st::feel::wheelSteps (e, w);
+    if (drag.isActive() || juce::exactlyEqual (steps, 0.0f)) return;
+    if (automatic)
+    {
+        // by hand from where it had found its place by itself, in one step with this turn
+        st::ValueEntry::closeAny();
+        const EqStep step (proc, "Threshold");
+        wheelTurn.begins (&param);
+        setAutomatic (false);
+        eqbands::set (proc, band, "dyn_thresh", shown);
+    }
+    turnWheel (param, e, w);
+    shown = param.convertFrom0to1 (param.getValue());
+    wheelLeft = 0.8;
 }
 
 //==============================================================================
@@ -883,6 +867,11 @@ EqAuto::EqAuto (StAgProcessor& p, int band) : ParameterControl (p.param (ids::ba
 
 void EqAuto::paint (juce::Graphics& g)
 {
+    if (told.isNotEmpty())
+    {
+        drawCentred (g, told, getLocalBounds().toFloat().getCentre(), 10.9f, purple (0.45f).withMultipliedAlpha (shade), (float) getWidth());
+        return;
+    }
     const bool on = normValue >= 0.5f, hot = isMouseOver();
     const auto box = juce::Rectangle<float> (14.2f, 12.8f).withCentre (getLocalBounds().toFloat().getCentre());
     g.setColour ((on ? style::liveColour().withAlpha (hot ? 0.45f : 0.33f) : juce::Colours::white.withAlpha (hot ? 0.1f : 0.04f)).withMultipliedAlpha (shade));
@@ -941,13 +930,9 @@ void EqChoice::mouseDown (const juce::MouseEvent& e)
     st::showMenu (forShape ? eqbands::shapeMenu (proc, band, true) : eqbands::placementMenu (proc, band), this);
 }
 
-void EqChoice::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
+void EqChoice::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    turned += wheelOf (w);
-    if (std::abs (turned) < 0.12f) return;
-    const int count = forShape ? shapeNames.size() : placementNames.size(), to = juce::jlimit (0, count - 1, index() + (turned > 0.0f ? -1 : 1));
-    turned = 0.0f;
-    if (to != index()) setNormalisedAsGesture (param.convertTo0to1 ((float) to));
+    wheelTurn.turnBy (param, undo, -st::feel::wheelSteps (e, w));       // up = to the entry above
 }
 
 //==============================================================================
@@ -958,7 +943,7 @@ void EqAmount::paint (juce::Graphics& g)
 {
     const auto& t = st::Theme::get();
     const auto r = getLocalBounds().toFloat().reduced (0.2f, 0.1f);
-    const bool hot = isMouseOver() || dragging;
+    const bool hot = isMouseOver() || isDragging();
     g.setColour (juce::Colour (0xff0a090c).withAlpha (0.55f));
     g.fillRoundedRectangle (r, 7.6f);
     {

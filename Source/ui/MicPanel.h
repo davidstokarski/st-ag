@@ -16,7 +16,6 @@ public:
 private:
     static constexpr float inset = 7.0f;             // room for the handle at both ends
     juce::Rectangle<float> thread() const { return getLocalBounds().toFloat().reduced (inset, 0.0f).removeFromBottom (18.0f); }
-    juce::Point<float> travel() const override { return { juce::jmax (60.0f, thread().getWidth()), 170.0f }; }
     juce::Rectangle<int> entryArea() const override { return getLocalBounds().withHeight (19).withSizeKeepingCentre (64, 19); }
     juce::Justification entryJustification() const override { return juce::Justification::centred; }
 };

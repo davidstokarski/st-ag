@@ -5,7 +5,7 @@ namespace stag
 
 namespace
 {
-    constexpr float handleReach = 11.0f;
+    constexpr float handleReach = 11.0f, rangeApart = 18.0f;
 
     st::SpectrumAnalyzerOptions analyzerOptions()
     {
@@ -50,7 +50,6 @@ EqDisplay::EqDisplay (StAgProcessor& p, ViewState& v)
 
 EqDisplay::~EqDisplay()
 {
-    endWheel();
     letGo();
 }
 
@@ -142,8 +141,11 @@ int EqDisplay::bandAt (juce::Point<float> p) const
 juce::Point<float> EqDisplay::rangeMarker() const noexcept
 {
     if (selected < 0 || ! bands[(size_t) selected].params.isDynamic() || areaIn.target < 0.5f) return { -100.0f, -100.0f };
-    const float x = xForHz (bands[(size_t) selected].params.freq);
-    return { x, juce::jlimit (16.0f, lineBottom() - 6.0f, yForDb (sampleAt (far, x))) };
+    const auto& p = bands[(size_t) selected].params;
+    const float x = xForHz (p.freq), dot = handle (selected).y, side = p.dynRange < 0.0f ? 1.0f : -1.0f;
+    // a small range ends under the handle of the band: its marker stays far enough away to be taken
+    const float y = dot + side * juce::jmax (rangeApart, side * (yForDb (sampleAt (far, x)) - dot));
+    return { x, juce::jlimit (16.0f, lineBottom() - 6.0f, y) };
 }
 
 //==============================================================================
@@ -326,7 +328,7 @@ void EqDisplay::tick (double dt)
     areaIn.setTarget (dynamic ? 1.0f : 0.0f);
     for (auto* x : { &front, &profileTab, &listenIn, &eqOn, &areaIn }) all = x->tick (dt, 12.0f) || all;
 
-    if (wheelBand >= 0 && (wheelLeft -= dt) <= 0.0) endWheel();
+    if (wheelBand >= 0 && (wheelLeft -= dt) <= 0.0) { wheelBand = -1; all = true; }
     if (hintLeft > 0.0 && (hintLeft -= dt) <= 0.0) hintIn.setTarget (0.0f);
     all = hintIn.tick (dt, 10.0f) || all;
     const bool followed = curves && (hover >= 0 || dragged >= 0 || wheelBand >= 0);         // the readout beside a handle
@@ -337,14 +339,19 @@ void EqDisplay::tick (double dt)
 //==============================================================================
 juce::String EqDisplay::getTooltip()
 {
-    if (drag != Drag::none || hover >= 0 || entry != nullptr) return {};
-    if (hoverRange) return "Dynamic range: how far the band moves with the level. Drag it up or down, double-click types it, Cmd-click clears it";
-    return {};
+    if (drag != Drag::none || entry != nullptr) return {};
+    const juce::String cmd (st::platform::kCmdKey);
+    if (hoverRange) return "Dynamic range: how far the band moves with the level. Drag it up or down (Shift = fine), double-click types it, " + cmd + "-click clears it";
+    if (hover < 0) return {};
+    const auto shape = settings.eq.bands[(size_t) hover].shape;
+    return "Drag to move the band (Shift = fine), wheel for " + juce::String (eqbands::isCut (shape) ? "the slope" : "Q")
+           + (st::dsp::eq::hasGain (shape) ? ", Shift-" + cmd + "-click inverts the gain, " : ", ") + "double-click types a value, right-click for more";
 }
 
 void EqDisplay::mouseMove (const juce::MouseEvent& e)
 {
     if (e.eventComponent != this) return;
+    wheelBand = -1;
     const int h = bandAt (e.position);
     const bool r = h < 0 && rangeMarker().getDistanceFrom (e.position) < 11.0f;
     if (h == hover && r == hoverRange) return;
@@ -385,26 +392,19 @@ void EqDisplay::setHeld (int band, const char* suffix, float plain)
     if (! juce::approximatelyEqual (v, p.getValue())) p.setValueNotifyingHost (v);
 }
 
-void EqDisplay::beginBandDrag (int band, juce::Point<float> at, bool newStep)
+void EqDisplay::beginBandDrag (int band, bool newStep)
 {
     if (newStep) { const EqStep undoStep (proc, "Move band " + juce::String (band + 1)); }
     start = proc.readBand (band);
     const bool gains = st::dsp::eq::hasGain (start.shape);
     hold (band, { "freq", gains ? "gain" : "q" });
     drag = Drag::band;
-    pressed = lastDrag = at;
-    movedX = movedDb = 0.0f;
     axisFree = true;
     axisX = axisY = true;
 }
 
-void EqDisplay::dragBand (const juce::MouseEvent& e)
+void EqDisplay::dragBand (const juce::MouseEvent& e, juce::Point<float> way)
 {
-    const float fine = e.mods.isShiftDown() ? 0.15f : 1.0f;
-    const auto d = e.position - lastDrag;
-    lastDrag = e.position;
-    movedX += d.x * fine;
-    movedDb += (dbForY (e.position.y) - dbForY (e.position.y - d.y)) * fine;
     if (e.mods.isAltDown())
     {
         // Alt: along one axis only, the one you started on
@@ -418,10 +418,10 @@ void EqDisplay::dragBand (const juce::MouseEvent& e)
     else axisFree = axisX = axisY = true;
 
     const int band = dragged;
-    const float x = axisX ? movedX : 0.0f, db = axisY ? movedDb : 0.0f;
+    const float x = axisX ? way.x : 0.0f, y = axisY ? way.y : 0.0f, db = dbForY (y) - dbForY (0.0f);
     setHeld (band, "freq", start.freq * std::pow (1000.0f, x / (float) juce::jmax (1, getWidth())));
     if (st::dsp::eq::hasGain (start.shape)) setHeld (band, "gain", start.gain + db / scaleOfGains() * (start.shape == Shape::tiltShelf ? 2.0f : 1.0f));
-    else if (! eqbands::isCut (start.shape)) setHeld (band, "q", start.q * std::exp2 (db * 0.25f));
+    else if (! eqbands::isCut (start.shape)) setHeld (band, "q", start.q * std::exp2 (-y / st::feel::pixelsPerOctave));
     else if (slopeToOrder (start.slope) >= 2) setHeld (band, "q", eqbands::qForCutDb (eqbands::cutDb (start.q, start.slope) + db));
 }
 
@@ -437,9 +437,11 @@ void EqDisplay::mouseDown (const juce::MouseEvent& e)
     if (e.eventComponent != this) return;
     if (isShowing()) grabKeyboardFocus();
     if (entry != nullptr) commitEntry (true, false);
-    endWheel();
+    st::WheelTurn::endAny();
+    wheelBand = -1;
     catchUp();
-    pressed = lastDrag = e.position;
+    pressed = e.position;
+    trail.begin (e);
     const int h = bandAt (e.position);
 
     if (e.mods.isPopupMenu())
@@ -467,6 +469,12 @@ void EqDisplay::mouseDown (const juce::MouseEvent& e)
 
     if (h >= 0)
     {
+        if (e.mods.isCommandDown() && e.mods.isShiftDown())
+        {
+            eqbands::show (view, h);
+            eqbands::invertGain (proc, h);
+            return;
+        }
         if (e.mods.isCommandDown())
         {
             // back to nothing: no gain, or the flat corner of a cut
@@ -480,7 +488,7 @@ void EqDisplay::mouseDown (const juce::MouseEvent& e)
         eqbands::show (view, h);
         catchUp();
         pendingToggle = e.mods.isAltDown() ? h : -1;
-        beginBandDrag (h, e.position, true);
+        beginBandDrag (h, true);
         refresh();
         return;
     }
@@ -497,7 +505,6 @@ void EqDisplay::mouseDown (const juce::MouseEvent& e)
         start = proc.readBand (band);
         hold (band, { "dyn_range" });
         drag = Drag::range;
-        movedDb = 0.0f;
         return;
     }
     if (e.position.y < lineBottom()) drag = Drag::fresh;
@@ -505,6 +512,8 @@ void EqDisplay::mouseDown (const juce::MouseEvent& e)
 
 void EqDisplay::mouseDrag (const juce::MouseEvent& e)
 {
+    if (drag == Drag::none) return;
+    const auto way = trail.move (e);
     if (drag == Drag::fresh && e.position.getDistanceFrom (pressed) > 3.0f)
     {
         // pulled out of the line or the empty space: a new band, in one step with this drag
@@ -514,19 +523,17 @@ void EqDisplay::mouseDrag (const juce::MouseEvent& e)
         const int band = eqbands::add (proc, view, eqbands::forPlace (f, onLine ? 0.0f : off / scaleOfGains()));
         if (band < 0) { say ("All eight bands are in use", pressed); return; }
         catchUp();
-        beginBandDrag (band, pressed, false);
+        beginBandDrag (band, false);
     }
     if (drag == Drag::band)
     {
         if (pendingToggle >= 0 && e.position.getDistanceFrom (pressed) > 3.0f) pendingToggle = -1;
-        if (pendingToggle < 0) dragBand (e);
+        if (pendingToggle < 0) dragBand (e, way);
     }
     else if (drag == Drag::range)
     {
-        const float dy = e.position.y - lastDrag.y;
-        lastDrag = e.position;
-        movedDb += (dbForY (e.position.y) - dbForY (e.position.y - dy)) * (e.mods.isShiftDown() ? 0.15f : 1.0f) / scaleOfGains();
-        setHeld (dragged, "dyn_range", start.dynRange + movedDb * (start.shape == Shape::tiltShelf ? 2.0f : 1.0f));
+        const float db = (dbForY (way.y) - dbForY (0.0f)) / scaleOfGains();
+        setHeld (dragged, "dyn_range", start.dynRange + db * (start.shape == Shape::tiltShelf ? 2.0f : 1.0f));
     }
 }
 
@@ -561,32 +568,17 @@ void EqDisplay::mouseDoubleClick (const juce::MouseEvent& e)
 
 void EqDisplay::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    const int over = bandAt (e.position), band = over >= 0 ? over : view.openCard() == ModuleId::eq && ! view.profileTab() ? view.band() : -1;
-    const float turn = (std::abs (w.deltaY) > std::abs (w.deltaX) ? w.deltaY : -w.deltaX) * (w.isReversed ? -1.0f : 1.0f);
-    if (band < 0 || drag != Drag::none || juce::exactlyEqual (turn, 0.0f)) { juce::Component::mouseWheelMove (e, w); return; }
-    const auto p = proc.readBand (band);
-    const float fine = e.mods.isShiftDown() ? 0.25f : 1.0f;
-    const bool gains = st::dsp::eq::hasGain (p.shape);
-    if (wheelBand != band)
-    {
-        // one scroll is one step, closed shortly after its last movement
-        endWheel();
-        const EqStep undoStep (proc, "Band " + juce::String (band + 1) + " wheel");
-        if (gains) hold (band, { "q", "gain", "dyn_range" }); else hold (band, { "q", "slope" });
-        wheelBand = band;
-    }
-    wheelLeft = 0.4;
-    if (gains && e.mods.isAltDown()) setHeld (band, "dyn_range", p.dynRange + turn * 4.0f * fine);
-    else if (gains && e.mods.isCommandDown()) setHeld (band, "gain", p.gain + turn * 4.0f * fine);
-    else if (eqbands::isCut (p.shape) && ! e.mods.isShiftDown() && ! w.isSmooth) setHeld (band, "slope", (float) juce::jlimit (0, slopeNames.size() - 1, p.slope + (turn > 0.0f ? 1 : -1)));
-    else setHeld (band, "q", p.q * std::exp2 (turn * 1.5f * fine));
-}
-
-void EqDisplay::endWheel()
-{
-    if (wheelBand < 0) return;
-    wheelBand = -1;
-    letGo();
+    const bool same = wheelBand >= 0 && isOn (proc, ids::band (wheelBand, "used"));
+    const int over = same ? wheelBand : bandAt (e.position), band = over >= 0 ? over : view.openCard() == ModuleId::eq && ! view.profileTab() ? view.band() : -1;
+    if (band < 0 || drag != Drag::none) { juce::Component::mouseWheelMove (e, w); return; }
+    if (w.isInertial) return;
+    // plain: Q, of cuts the slope (Shift: their Q); Alt: the dynamic range; Cmd: the gain
+    const auto shape = proc.readBand (band).shape;
+    const bool gains = st::dsp::eq::hasGain (shape);
+    const char* suffix = gains && e.mods.isAltDown() ? "dyn_range" : gains && e.mods.isCommandDown() ? "gain" : eqbands::isCut (shape) && ! e.mods.isShiftDown() ? "slope" : "q";
+    wheelTurn.turn (proc.param (ids::band (band, suffix)), &proc.undoManager, e, w);
+    wheelBand = band;
+    wheelLeft = 0.6;
 }
 
 bool EqDisplay::keyPressed (const juce::KeyPress& key)

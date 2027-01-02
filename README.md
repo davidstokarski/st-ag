@@ -54,8 +54,14 @@ two, and the slider blends the mics with the pickup. No latency.
 
 An effect that is off gives back its input bit for bit. A **tuner** and an output **limiter** are built in.
 
-Gestures, as everywhere in the family: drag to change, Shift to drag finely, double-click to type a value, Cmd-click (Ctrl-click
-on Windows) to reset, right-click for the menu.
+Gestures, as everywhere in the family: drag or use the wheel to change, hold Shift for fine steps with both, double-click to type a
+value, Cmd-click (Ctrl-click on Windows and Linux) to reset, right-click for the menu. While a knob or a number turns the pointer is
+hidden; afterwards it is back where the drag began.
+
+In the EQ's display, drag a dot for frequency and gain (Alt holds to one axis); the wheel over it sets Q, with Cmd the gain, with Alt the
+dynamic range, and over a cut its slope. **Shift-Cmd-click** (Shift-Ctrl-click on Windows and Linux) **inverts the gain**: boost to find the
+spot, then turn it into the same cut. A band that becomes dynamic begins with a range of 1 dB; pull its arrows, or the ring around the Gain
+dial, for more.
 
 ## Build & test
 

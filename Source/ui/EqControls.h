@@ -65,7 +65,8 @@ public:
     void paint (juce::Graphics&) override;
 
 private:
-    juce::Point<float> travel() const override { return { 260.0f, 190.0f }; }
+    /** A frequency or a Q, right beside its scale: as far as it takes to set it exactly. */
+    float travel() const override { const auto& r = param.getNormalisableRange(); return std::log2 (r.end / r.start) * st::feel::pixelsPerOctave; }
     juce::Rectangle<int> entryArea() const override { return getLocalBounds().reduced (0, 2); }
 };
 
@@ -75,13 +76,11 @@ class EqScale : public st::ParameterControl
 {
 public:
     EqScale (StAgProcessor&, int band);
-    ~EqScale() override;
     void setQShown (bool b) { if (b != qShown) { qShown = b; repaint(); } }
-    void tick (double dt);
     void paint (juce::Graphics&) override;
     juce::String getTooltip() override;
     void mouseMove (const juce::MouseEvent&) override;
-    void mouseExit (const juce::MouseEvent&) override { over = Zone::none; repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { over = wheelOver = Zone::none; repaint(); }
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
@@ -96,16 +95,15 @@ private:
     enum class Zone { none, ruler, low, high };
     juce::RangedAudioParameter& qParam;
     juce::ParameterAttachment qAttachment;
-    float q = 1.0f, position = 0.0f;
+    float q = 1.0f, exactQ = 1.0f;                       // exact: not rounded, during a drag
     bool qShown = true;
-    Zone over = Zone::none, drag = Zone::none, wheel = Zone::none;
-    double wheelLeft = 0.0;
-    juce::Point<float> last;
+    Zone over = Zone::none, drag = Zone::none;
+    Zone wheelOver = Zone::none;                         // what the wheel turns: until the pointer moves, also when the grip moves away
+    st::ValueDrag hand;
     juce::Image ruler;
     float rulerScale = 0.0f;
     Zone zoneAt (juce::Point<float>) const;
-    void begin (Zone);
-    void end (Zone);
+    void endDrag();
     void drawRuler (juce::Graphics&);
 };
 
@@ -140,7 +138,6 @@ public:
     juce::String getTooltip() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
-    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
     juce::RangedAudioParameter& range;
@@ -175,13 +172,17 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     float handleY() const noexcept { return yFor (shown); }
+    /** The threshold in dB while it is being set, empty otherwise. */
+    juce::String valueInHand() const;
 
 private:
     StAgProcessor& proc;
     int band;
-    float level = -100.0f, shown = -30.0f, held = 0.0f, lastY = 0.0f;
+    float level = -100.0f, shown = -30.0f;
     float drawnLevel = -1.0f, drawnMark = -1.0f;         // heights on the screen
-    bool automatic = true, dragging = false;
+    bool automatic = true;
+    st::ValueDrag drag;
+    double wheelLeft = 0.0;                              // how long the value is still told after the wheel
     float yFor (float db) const noexcept { return juce::jmap (juce::jlimit (-80.0f, 0.0f, db), -80.0f, 0.0f, (float) getHeight() - 4.0f, 4.0f); }
     void setAutomatic (bool);
 };
@@ -213,7 +214,7 @@ private:
     bool down = false;
 };
 
-/** The "A" over the threshold: finds it by itself. */
+/** The "A" over the threshold: finds it by itself. While the threshold is being set its value stands here. */
 class EqAuto : public st::ParameterControl, public EqShade
 {
 public:
@@ -222,6 +223,10 @@ public:
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
     void mouseExit (const juce::MouseEvent&) override { repaint(); }
     void mouseUp (const juce::MouseEvent&) override;
+    void tell (const juce::String& value) { if (value != told) { told = value; repaint(); } }
+
+private:
+    juce::String told;
 };
 
 /** Shape or placement of a band: a symbol, the name, an arrow; opens a menu, the wheel steps. */
@@ -239,7 +244,6 @@ private:
     StAgProcessor& proc;
     int band;
     bool forShape;
-    float turned = 0.0f;
     int index() const { return juce::roundToInt (param.convertFrom0to1 (normValue)); }
 };
 
@@ -251,7 +255,6 @@ public:
     void paint (juce::Graphics&) override;
 
 private:
-    juce::Point<float> travel() const override { return { 130.0f, 170.0f }; }
     juce::Rectangle<int> entryArea() const override { return getLocalBounds().reduced (3, 3); }
 };
 
