@@ -336,6 +336,11 @@ static test::Suite untouched ("eq view: a field left as it is, or emptied, chang
     doubleClick (d, d.handle (0));
     if (auto* entry = d.getEntry()) { entry->setText ("1230", false); entry->onReturnKey(); }
     check (near (w.band (0).freq, 1230.0f, 0.2f), "a typed value counts: " + juce::String (w.band (0).freq));
+    d.typeValue (0, 2);
+    if (auto* entry = d.getEntry()) entry->setText ("2", false);
+    const auto at = d.handle (0);
+    d.mouseWheelMove (event (d, at, at), { 0.0f, 0.25f, false, false, false });
+    check (d.getEntry() == nullptr && w.band (0).q > 2.0f && w.band (0).q < 2.2f, "what was typed comes before the wheel: " + juce::String (w.band (0).q));
 });
 
 /** Lists go along with the fingers, and what changes the latency leaves the wheel alone. */

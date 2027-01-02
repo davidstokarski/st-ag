@@ -571,6 +571,7 @@ void EqDisplay::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhee
     const int over = wheelBand >= 0 ? wheelBand : bandAt (e.position), band = over >= 0 ? over : view.openCard() == ModuleId::eq && ! view.profileTab() ? view.band() : -1;
     if (band < 0 || drag != Drag::none) { juce::Component::mouseWheelMove (e, w); return; }
     if (w.isInertial) return;
+    if (entry != nullptr) commitEntry (true, false);                // what was typed comes before the wheel
     // plain: Q, of cuts the slope (Shift: their Q); Alt: the dynamic range; Cmd: the gain
     const auto shape = proc.readBand (band).shape;
     const bool gains = st::dsp::eq::hasGain (shape);
