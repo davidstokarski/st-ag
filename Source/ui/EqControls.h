@@ -76,6 +76,7 @@ class EqScale : public st::ParameterControl
 {
 public:
     EqScale (StAgProcessor&, int band);
+    ~EqScale() override { endDrag(); }
     void setQShown (bool b) { if (b != qShown) { qShown = b; repaint(); } }
     void paint (juce::Graphics&) override;
     juce::String getTooltip() override;
@@ -98,7 +99,8 @@ private:
     float q = 1.0f, exactQ = 1.0f;                       // exact: not rounded, during a drag
     bool qShown = true;
     Zone over = Zone::none, drag = Zone::none;
-    Zone wheelOver = Zone::none;                         // what the wheel turns: until the pointer moves, also when the grip moves away
+    Zone wheelOver = Zone::none;                         // what the wheel turns: until the pointer leaves the place, also when the grip moves away
+    juce::Point<float> wheelAt;
     st::ValueDrag hand;
     juce::Image ruler;
     float rulerScale = 0.0f;

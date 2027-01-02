@@ -15,6 +15,9 @@ struct EqStep
     JUCE_DECLARE_NON_COPYABLE (EqStep)
 };
 
+/** The wheel stays with what it turns until the pointer is this far (px) from where the turn began: a hand on a wheel is never quite still. */
+constexpr float wheelStays = 4.0f;
+
 /** What can be done with the bands of the manual EQ, for the display, the tile and their menus alike. Every action is one undo step. */
 namespace eqbands
 {

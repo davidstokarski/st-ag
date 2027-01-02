@@ -423,6 +423,108 @@ static test::Suite feel ("eq view: speeds, dynamics, inverting", []
     check (steps() == 0, "nothing to invert at a cut");
 });
 
+/** The wheel as it comes from the system. After every event JUCE reports the resting mouse once more, and what the wheel turns
+    must survive that. */
+static test::Suite resting ("eq view: the wheel under a resting mouse", []
+{
+    Window w (emptyEq);
+    auto& d = w.display();
+    eqbands::add (w.p, w.view(), { Shape::bell, 1000.0f, 2.0f, 1.0f, 1 });
+    eqbands::add (w.p, w.view(), { Shape::bell, 4000.0f, 0.0f, 1.0f, 1 });
+    w.ed->setVisible (true);
+    w.ed->addToDesktop (juce::ComponentPeer::windowIsTemporary);
+    w.settle();
+    auto turn = [&] (juce::Component& c, juce::Point<float> at, int notches, int mods = 0)
+    {
+        const juce::ScopedValueSetter<juce::ModifierKeys> keys (juce::ModifierKeys::currentModifiers, juce::ModifierKeys (mods));
+        const auto place = w.ed->getLocalPoint (&c, at);
+        for (int i = 0; i < notches; ++i)
+        {
+            const auto shaken = place.translated ((float) (i % 3) - 1.0f, 0.0f);           // a hand is never quite still
+            w.ed->getPeer()->handleMouseWheel (juce::MouseInputSource::InputSourceType::mouse, shaken, juce::Time::currentTimeMillis(), { 0.0f, 0.25f, false, false, false });
+            st::pumpMessages (0.005);
+            w.frames (1);
+        }
+    };
+
+    // the dot of a band that is not the selected one moves away from under the mouse
+    turn (d, d.handle (0), 60, juce::ModifierKeys::commandModifier);
+    check (near (w.band (0).gain, 14.0f, 0.02f) && near (w.band (1).gain, 0.0f, 0.001f), "60 notches with Cmd over a dot: 12 dB, all its own: " + juce::String (w.band (0).gain) + ", " + juce::String (w.band (1).gain));
+
+    // and so does a grip of Q on the scale
+    test::setBand (w.p, 1, "freq", 1000.0f);
+    w.view().setBand (1);
+    w.settle();
+    auto& scale = w.tile().getManual().getBand()->scale;
+    const float q = w.band (1).q;
+    turn (scale, { scale.gripX (1), 8.8f }, 40);
+    check (near (w.band (1).freq, 1000.0f, 1.0f) && near (w.band (1).q, q * std::pow (300.0f, 0.2f), 0.05f), "40 notches over a grip: Q alone: " + juce::String (w.band (1).q) + ", " + juce::String (w.band (1).freq) + " Hz");
+    turn (scale, { scale.xForHz (1000.0f) + 8.0f, 24.0f }, 4);
+    check (w.band (1).freq > 1100.0f, "further away it turns what is there: " + juce::String (w.band (1).freq) + " Hz");
+    w.ed->removeFromDesktop();
+});
+
+/** The window closes, or the band goes, while the mouse button is down: the host hears the end of every gesture. */
+static test::Suite gone ("eq view: closed in the middle of a drag", []
+{
+    struct Open : juce::AudioProcessorListener
+    {
+        void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
+        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
+        void audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int) override { ++now; ++begun; }
+        void audioProcessorParameterChangeGestureEnd (juce::AudioProcessor*, int) override { --now; }
+        int now = 0, begun = 0;
+    };
+    auto middle = [] (juce::Component& c) { return c.getLocalBounds().toFloat().getCentre(); };
+    using Place = std::pair<juce::Component*, juce::Point<float>>;
+    const std::pair<const char*, std::function<Place (Window&)>> places[] = {
+        { "a dot",          [] (Window& w) { return Place { &w.display(), w.display().handle (0) }; } },
+        { "the range",      [] (Window& w) { return Place { &w.display(), w.display().rangeMarker() }; } },
+        { "the frequency",  [&] (Window& w) { auto& c = w.tile().getManual().getBand()->frequency; return Place { &c, middle (c) }; } },
+        { "the scale",      [] (Window& w) { auto& c = w.tile().getManual().getBand()->scale; return Place { &c, { c.xForHz (1000.0f), 24.0f } }; } },
+        { "a grip",         [] (Window& w) { auto& c = w.tile().getManual().getBand()->scale; return Place { &c, { c.gripX (1), 8.8f } }; } },
+        { "the gain",       [&] (Window& w) { auto& c = w.tile().getManual().getBand()->gain; return Place { &c, middle (c) }; } },
+        { "the threshold",  [&] (Window& w) { auto& c = w.tile().getManual().getBand()->threshold; return Place { &c, middle (c) }; } } };
+    for (const auto& [name, place] : places)
+        for (bool whole : { true, false })
+        {
+            Window w (emptyEq);
+            eqbands::add (w.p, w.view(), { Shape::bell, 1000.0f, 4.0f, 1.0f, 1 });
+            test::setBand (w.p, 0, "dyn_range", -6.0f);
+            w.settle();
+            Open open;
+            w.p.addListener (&open);
+            const auto [c, at] = place (w);
+            c->mouseDown (event (*c, at, at));
+            for (int i = 1; i <= 10; ++i) c->mouseDrag (event (*c, at.translated ((float) i, (float) i), at, 0, 1, true));
+            const bool held = open.now > 0;
+            if (whole) w.ed.reset();
+            else { eqbands::remove (w.p, 0); w.view().setBand (-1); w.frames (5); if (c == &w.display()) c->mouseUp (event (*c, at, at)); }
+            check (held && open.now == 0, juce::String (name) + (whole ? ", the window closes: " : ", the band goes: ") + juce::String (open.now) + " of " + juce::String (open.begun) + " gestures stay open");
+            w.p.removeListener (&open);
+        }
+});
+
+/** The marker of the dynamic range can be reached wherever the dot is. */
+static test::Suite reach ("eq view: the range of a band at the edge", []
+{
+    Window w (emptyEq);
+    auto& d = w.display();
+    w.ed->setVisible (true);
+    eqbands::add (w.p, w.view(), { Shape::bell, 700.0f, 0.0f, 1.0f, 1 });
+    for (float gain : { -24.0f, -14.0f, 0.0f, 14.0f, 24.0f })
+        for (float range : { -6.0f, -1.0f, 1.0f, 6.0f })
+        {
+            test::setBand (w.p, 0, "gain", gain);
+            test::setBand (w.p, 0, "dyn_range", range);
+            w.settle();
+            const auto at = d.rangeMarker();
+            const auto* under = w.ed->getComponentAt (w.ed->getLocalPoint (&d, at).roundToInt());
+            check (d.bandAt (at) < 0 && under == &d, "gain " + juce::String (gain) + ", range " + juce::String (range) + ": the marker at " + at.toString() + ", the dot at " + d.handle (0).toString()
+                       + (under == &d ? "" : ", under another part"));
+        }
+});
+
 //==============================================================================
 static test::Suite hits ("eq view: hit areas", []
 {

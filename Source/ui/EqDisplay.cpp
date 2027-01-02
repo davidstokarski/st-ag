@@ -143,9 +143,9 @@ juce::Point<float> EqDisplay::rangeMarker() const noexcept
     if (selected < 0 || ! bands[(size_t) selected].params.isDynamic() || areaIn.target < 0.5f) return { -100.0f, -100.0f };
     const auto& p = bands[(size_t) selected].params;
     const float x = xForHz (p.freq), dot = handle (selected).y, side = p.dynRange < 0.0f ? 1.0f : -1.0f;
-    // a small range ends under the handle of the band: its marker stays far enough away to be taken
-    const float y = dot + side * juce::jmax (rangeApart, side * (yForDb (sampleAt (far, x)) - dot));
-    return { x, juce::jlimit (16.0f, lineBottom() - 6.0f, y) };
+    // a small range ends under the handle of the band: its marker stays far enough away to be taken, and never behind the open card
+    const float y = juce::jlimit (16.0f, handleBottom(), dot + side * juce::jmax (rangeApart, side * (yForDb (sampleAt (far, x)) - dot)));
+    return { x, std::abs (y - dot) < rangeApart - 0.1f ? dot - side * rangeApart : y };
 }
 
 //==============================================================================
@@ -351,7 +351,7 @@ juce::String EqDisplay::getTooltip()
 void EqDisplay::mouseMove (const juce::MouseEvent& e)
 {
     if (e.eventComponent != this) return;
-    wheelBand = -1;
+    if (e.position.getDistanceFrom (wheelAt) > wheelStays) wheelBand = -1;
     const int h = bandAt (e.position);
     const bool r = h < 0 && rangeMarker().getDistanceFrom (e.position) < 11.0f;
     if (h == hover && r == hoverRange) return;
@@ -577,6 +577,7 @@ void EqDisplay::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhee
     const bool gains = st::dsp::eq::hasGain (shape);
     const char* suffix = gains && e.mods.isAltDown() ? "dyn_range" : gains && e.mods.isCommandDown() ? "gain" : eqbands::isCut (shape) && ! e.mods.isShiftDown() ? "slope" : "q";
     wheelTurn.turn (proc.param (ids::band (band, suffix)), &proc.undoManager, e, w);
+    if (! same) wheelAt = e.position;
     wheelBand = band;
     wheelLeft = 0.6;
 }

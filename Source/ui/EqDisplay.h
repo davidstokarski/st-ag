@@ -189,7 +189,8 @@ private:
 
     st::WheelTurn wheelTurn;
     int wheelBand = -1;                                  // what the wheel turned: for a moment its values are told, and it stays the
-    double wheelLeft = 0.0;                              // one until the pointer moves, also when its handle moves away
+    double wheelLeft = 0.0;                              // one until the pointer leaves the place, also when its handle moves away
+    juce::Point<float> wheelAt;
 
     juce::String hintText;
     juce::Point<float> hintAt;

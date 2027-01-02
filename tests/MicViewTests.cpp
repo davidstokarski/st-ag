@@ -156,6 +156,32 @@ static test::Suite dragging ("mic view: dragging a mic", []
     }
 });
 
+static test::Suite gone ("mic view: closed in the middle of a drag", []
+{
+    struct Open : juce::AudioProcessorListener
+    {
+        void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
+        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
+        void audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int) override { ++now; }
+        void audioProcessorParameterChangeGestureEnd (juce::AudioProcessor*, int) override { --now; }
+        int now = 0;
+    };
+    for (int mods : { 0, (int) Keys::altModifier })
+    {
+        Window w;
+        Open open;
+        w.p.addListener (&open);
+        auto& s = w.stage();
+        const auto h = s.handleOf (0);
+        s.mouseDown (w.mouse (s, h, h, mods));
+        for (float y : { 10.0f, 20.0f }) s.mouseDrag (w.mouse (s, h.translated (0.0f, -y), h, mods));
+        const bool held = open.now > 0;
+        w.editor.reset();
+        test::check (held && open.now == 0, "the host hears the end of the gesture" + juce::String (mods != 0 ? " (distance)" : "") + ": " + juce::String (open.now) + " stay open");
+        w.p.removeListener (&open);
+    }
+});
+
 static test::Suite distances ("mic view: distance, reset, menu", []
 {
     Window w;

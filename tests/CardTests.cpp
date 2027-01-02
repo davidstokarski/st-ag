@@ -268,7 +268,19 @@ static test::Suite tooltips ("cards: gestures and tooltips", []
         {
             if (! c.isVisible()) return;
             ++values;
-            st::testing::checkGesturesAt (c, c.getLocalBounds().toFloat().withTrimmedTop (20.0f).getCentre(), c.getParameter(), [] (bool ok, const juce::String& what) { check (ok, what); });
+            const auto at = c.getLocalBounds().toFloat().withTrimmedTop (20.0f).getCentre();
+            auto& prm = c.getParameter();
+            st::testing::checkGesturesAt (c, at, prm, [] (bool ok, const juce::String& what) { check (ok, what); });
+            const float before = prm.getValue();
+            for (bool emptied : { true, false })
+            {
+                prm.setValueNotifyingHost (prm.convertTo0to1 (prm.convertFrom0to1 (0.3337f)));
+                const float exact = prm.getValue();
+                st::testing::doubleClick (c, at);
+                if (auto* field = st::testing::openField (c)) { if (emptied) field->setText ({}, false); if (field->onReturnKey) field->onReturnKey(); }
+                check (std::abs (prm.getValue() - exact) < 1.0e-6f, prm.getName (64) + (emptied ? ": an emptied" : ": an untouched") + " field changes nothing, from " + prm.getText (exact, 32) + " to " + prm.getCurrentValueAsText());
+            }
+            prm.setValueNotifyingHost (before);
         });
     }
     check (values > 30, juce::String (values) + " values");

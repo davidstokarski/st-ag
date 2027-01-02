@@ -363,7 +363,7 @@ void EqScale::endDrag()
 void EqScale::mouseMove (const juce::MouseEvent& e)
 {
     const auto z = zoneAt (e.position);
-    wheelOver = z;
+    if (e.position.getDistanceFrom (wheelAt) > wheelStays) wheelOver = Zone::none;
     if (z == over) return;
     over = z;
     setMouseCursor (z == Zone::none ? juce::MouseCursor::NormalCursor : z == Zone::ruler ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::LeftRightResizeCursor);
@@ -373,6 +373,7 @@ void EqScale::mouseMove (const juce::MouseEvent& e)
 void EqScale::mouseDown (const juce::MouseEvent& e)
 {
     const auto z = zoneAt (e.position);
+    wheelOver = Zone::none;
     if (z == Zone::none) return;
     if (e.mods.isPopupMenu())
     {
@@ -435,7 +436,7 @@ void EqScale::mouseDoubleClick (const juce::MouseEvent& e)
 
 void EqScale::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    if (wheelOver == Zone::none) wheelOver = zoneAt (e.position);
+    if (wheelOver == Zone::none) { wheelOver = zoneAt (e.position); wheelAt = e.position; }
     if (wheelOver != Zone::none && drag == Zone::none) turnWheel (wheelOver == Zone::ruler ? param : qParam, e, w);
 }
 

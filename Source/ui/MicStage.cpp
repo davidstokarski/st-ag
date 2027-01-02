@@ -25,7 +25,7 @@ MicStage::MicStage (StAgProcessor& p, ViewState& v) : proc (p), view (v)
     echo = style::liveColour();
 }
 
-MicStage::~MicStage() = default;
+MicStage::~MicStage() { endMove(); }        // the window can close in the middle of a drag
 
 void MicStage::setObstacle (int index, juce::Rectangle<float> r)
 {
