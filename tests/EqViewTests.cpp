@@ -306,6 +306,77 @@ static test::Suite adding ("eq view: add, drag, select, delete, split with undo"
 });
 
 //==============================================================================
+/** The field beside a dot shows a rounded value: it counts only when something else was typed. */
+static test::Suite untouched ("eq view: a field left as it is, or emptied, changes nothing", []
+{
+    Window w (emptyEq);
+    auto& d = w.display();
+    for (auto [suffix, value] : { std::pair ("shape", (float) Shape::bell), { "freq", 1234.5f }, { "gain", 3.217f }, { "q", 1.2345f }, { "dyn_range", -2.346f } }) test::setBand (w.p, 0, suffix, value);
+    w.settle();
+    w.p.apvts.copyState();
+    w.p.undoManager.clearUndoHistory();
+    const auto was = w.band (0);
+    for (int field = 0; field < 4; ++field)
+        for (int how = 0; how < 4; ++how)                // Return, emptied and Return, a click elsewhere, Tab
+        {
+            d.typeValue (0, field);
+            auto* entry = d.getEntry();
+            check (entry != nullptr, "a field opens");
+            if (entry == nullptr) return;
+            if (how == 1) entry->setText ({}, false);
+            if (how == 2) click (d, { d.xForHz (60.0f), d.yForDb (9.0f) });
+            else if (how == 3) entry->keyPressed (juce::KeyPress (juce::KeyPress::tabKey));
+            else entry->onReturnKey();
+            w.settle();
+            if (auto* next = d.getEntry()) next->onEscapeKey();
+            check (w.band (0) == was, "field " + juce::String (field) + ", way " + juce::String (how) + ": nothing changes");
+        }
+    w.p.apvts.copyState();
+    check (w.p.undoManager.getUndoDescriptions().isEmpty(), "and there is nothing to undo");
+    doubleClick (d, d.handle (0));
+    if (auto* entry = d.getEntry()) { entry->setText ("1230", false); entry->onReturnKey(); }
+    check (near (w.band (0).freq, 1230.0f, 0.2f), "a typed value counts: " + juce::String (w.band (0).freq));
+});
+
+/** Lists go along with the fingers, and what changes the latency leaves the wheel alone. */
+static test::Suite lists ("eq view: the wheel over lists", []
+{
+    for (const bool natural : { false, true })
+    {
+        const juce::MouseWheelDetails down { 0.0f, -0.3f, natural, true, false };
+        Window w (emptyEq);
+        PresetBrowser b (w.p);
+        const auto size = st::Popover::totalSize (PresetBrowser::panelWidth, PresetBrowser::panelHeight);
+        b.setSize (size.x, size.y);
+        b.setVisible (true);
+        auto* list = b.getComponentAt (size.x - 120, size.y / 2);
+        check (list != nullptr, "the browser has a list");
+        if (list == nullptr) return;
+        list->mouseWheelMove (event (*list, { 60.0f, 10.0f }, { 60.0f, 10.0f }), down);
+        click (*list, { 60.0f, 10.0f });
+        check (w.p.presets.getCurrentIndex() == b.getShown()[3], "the presets go down with the wheel: " + juce::String (w.p.presets.getCurrentIndex()));
+    }
+
+    Window w (emptyEq);
+    test::setBand (w.p, 0, "shape", (float) Shape::bell);
+    test::setBand (w.p, 0, "dyn_range", -6.0f);
+    w.view().setBand (0);
+    w.settle();
+    auto& shape = w.tile().getManual().getBand()->shape;
+    const auto at = shape.getLocalBounds().toFloat().getCentre();
+    const auto notch = [&] (float y) { shape.mouseWheelMove (event (shape, at, at), juce::MouseWheelDetails { 0.0f, y, false, false, false }); };
+    notch (-0.25f);
+    check (w.band (0).shape != Shape::bell, "the wheel goes through the shapes");
+    test::setBand (w.p, 0, "shape", (float) Shape::bell);
+    test::setBand (w.p, 0, "dyn_spectral", 1.0f);
+    w.p.applyPendingChanges();
+    const int latency = w.p.getLatencySamples();
+    for (int i = 0; i < 12; ++i) notch (i < 6 ? -0.25f : 0.25f);
+    w.p.applyPendingChanges();
+    check (w.band (0).shape == Shape::bell && w.p.getLatencySamples() == latency && latency > 0, "but not where a shape would end spectral dynamics and change the latency: " + juce::String (latency));
+});
+
+//==============================================================================
 /** The family's speeds (st::feel), the range a dynamic band begins with, and the click that inverts a gain. */
 static test::Suite feel ("eq view: speeds, dynamics, inverting", []
 {

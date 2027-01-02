@@ -608,6 +608,7 @@ void EqDisplay::typeValue (int band, int field)
     entry->setColour (juce::TextEditor::outlineColourId, style::controlColour().withAlpha (0.5f));
     entry->setColour (juce::TextEditor::focusedOutlineColourId, style::controlColour().withAlpha (0.8f));
     entry->setText (field == 0 ? st::params::formatHz (p.freq) : field == 1 ? st::params::formatDb (p.gain) : field == 2 ? "Q " + juce::String (p.q, 2) : st::params::formatDb (p.dynRange), false);
+    entryShown = entry->getText();
     const auto at = field == 3 ? rangeMarker() : handle (band);
     const float y = at.y > 60.0f ? at.y - 34.0f : at.y + 34.0f;
     entry->setBounds (juce::Rectangle<int> (92, 22).withCentre ({ juce::jlimit (50, getWidth() - 50, juce::roundToInt (at.x)), juce::roundToInt (y) }));
@@ -630,7 +631,7 @@ void EqDisplay::commitEntry (bool apply, bool next)
     entry->setVisible (false);
     retired = std::move (entry);
     juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<EqDisplay> (this)] { if (safe != nullptr) safe->retired.reset(); });
-    if (apply && text.containsAnyOf ("0123456789"))
+    if (apply && text != entryShown && text.containsAnyOf ("0123456789"))
     {
         static constexpr const char* suffixes[] = { "freq", "gain", "q", "dyn_range" };
         static constexpr const char* names[] = { "Frequency", "Gain", "Q", "Dynamic range" };

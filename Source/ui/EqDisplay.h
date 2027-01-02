@@ -197,6 +197,7 @@ private:
 
     std::unique_ptr<juce::TextEditor> entry, retired;
     int entryBand = -1, entryField = 0;
+    juce::String entryShown;                   // the text it began with: left as it is, it changes nothing
     void commitEntry (bool apply, bool next);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EqDisplay)

@@ -943,6 +943,8 @@ void EqChoice::mouseDown (const juce::MouseEvent& e)
 
 void EqChoice::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
+    // a shape without a gain ends spectral dynamics, which changes the latency: never by a stray scroll
+    if (forShape && isOn (proc, ids::band (band, "dyn_spectral"))) return;
     wheelTurn.turnBy (param, undo, -st::feel::wheelSteps (e, w));       // up = to the entry above
 }
 
